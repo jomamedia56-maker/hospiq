@@ -560,19 +560,20 @@ begin
     raise exception 'This request type must not reference an individual payment.';
   end if;
 
+  -- DISCOUNT REQUEST VALIDATION
   if p_request_type = 'discount' then
     if v_booking_status not in ('reserved', 'checked_in') then
       raise exception 'Discounts can only be requested for active bookings.';
     end if;
 
-    select b.total_amount - b.discount_amount
-    into v_balance
-    from public.bookings b
-    where b.id = p_booking_id
-      and b.hotel_id = p_hotel_id;
+    v_balance := public.get_hotel_booking_balance(
+      p_hotel_id,
+      p_booking_id
+    );
 
-    if round(p_requested_amount, 2) > round(v_balance, 2) then
-      raise exception 'Requested discount exceeds the remaining booking amount.';
+    if v_balance <= 0
+       or round(p_requested_amount, 2) > round(v_balance, 2) then
+      raise exception 'Requested discount exceeds the outstanding booking balance.';
     end if;
   end if;
 
@@ -703,7 +704,8 @@ $$;
 create or replace function public.complete_financial_action(
   p_hotel_id uuid,
   p_request_id uuid,
-  p_completion_reference text
+  p_completion_reference text,
+  p_settlement_method text default null
 )
 returns boolean
 language plpgsql
@@ -802,6 +804,11 @@ begin
       raise exception 'Remaining payment balance is insufficient.';
     end if;
 
+    if p_settlement_method is null
+       or p_settlement_method not in ('cash', 'bank_transfer', 'pos', 'online') then
+      raise exception 'Select the actual method used to pay this refund or reversal.';
+    end if;
+
     if v_request.request_type = 'refund' then
       v_event_type := 'refund';
     else
@@ -829,7 +836,8 @@ begin
       v_reference,
       jsonb_build_object(
         'request_type', v_request.request_type,
-        'reason', v_request.reason
+        'reason', v_request.reason,
+        'settlement_method', p_settlement_method
       ),
       auth.uid()
     );
@@ -903,6 +911,16 @@ begin
   elsif v_request.request_type = 'discount' then
     if v_booking.status not in ('reserved', 'checked_in') then
       raise exception 'Discounts can only be applied to active bookings.';
+    end if;
+
+    v_balance := public.get_hotel_booking_balance(
+      p_hotel_id,
+      v_booking.id
+    );
+
+    if v_balance <= 0
+       or round(v_request.requested_amount, 2) > round(v_balance, 2) then
+      raise exception 'Discount exceeds the current outstanding balance.';
     end if;
 
     if v_booking.discount_amount + v_request.requested_amount > v_booking.total_amount then
@@ -1255,21 +1273,17 @@ begin
   v_ended_at := now();
 
   select
-    coalesce(sum(
-      case when e.event_type = 'payment_recorded'
-        then e.amount else 0 end
+    coalesce(sum(e.amount) filter (
+      where e.event_type = 'payment_recorded'
+        and e.details->>'payment_method' = 'cash'
     ), 0),
-    coalesce(sum(
-      case when e.event_type in ('refund', 'reversal')
-        then e.amount else 0 end
+    coalesce(sum(e.amount) filter (
+      where e.event_type in ('refund', 'reversal')
+        and e.details->>'settlement_method' = 'cash'
     ), 0)
   into v_cash_in, v_cash_out
   from public.payment_events e
-  join public.payments p
-    on p.id = e.payment_id
-   and p.hotel_id = e.hotel_id
   where e.hotel_id = p_hotel_id
-    and p.payment_method = 'cash'
     and e.created_by = v_shift.staff_id
     and e.created_at >= v_shift.shift_started_at
     and e.created_at <= v_ended_at
@@ -1399,7 +1413,7 @@ from public, anon;
 revoke all on function public.review_financial_action(uuid, uuid, text, text)
 from public, anon;
 
-revoke all on function public.complete_financial_action(uuid, uuid, text)
+revoke all on function public.complete_financial_action(uuid, uuid, text, text)
 from public, anon;
 
 revoke all on function public.check_out_hotel_booking(uuid, uuid)
@@ -1427,7 +1441,7 @@ to authenticated;
 grant execute on function public.review_financial_action(uuid, uuid, text, text)
 to authenticated;
 
-grant execute on function public.complete_financial_action(uuid, uuid, text)
+grant execute on function public.complete_financial_action(uuid, uuid, text, text)
 to authenticated;
 
 grant execute on function public.check_out_hotel_booking(uuid, uuid)
