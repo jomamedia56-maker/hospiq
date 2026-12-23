@@ -1,0 +1,121 @@
+
+.auth-callback {
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 15% 15%, #003bff18, transparent 35%),
+    radial-gradient(circle at 85% 85%, #ffd52416, transparent 30%),
+    #071426;
+  font-family: "DM Sans", sans-serif;
+}
+
+.auth-callback-card {
+  width: 100%;
+  max-width: 470px;
+  padding: 48px 35px;
+  border: 1px solid #ffffff18;
+  border-radius: 26px;
+  background: #10213a;
+  color: #ffffff;
+  text-align: center;
+  box-shadow: 0 25px 80px #00000045;
+}
+
+.auth-callback-icon {
+  width: 76px;
+  height: 76px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 25px;
+  border-radius: 24px;
+  background: #ffffff10;
+  color: #ffd524;
+}
+
+.auth-callback-icon.success {
+  color: #36d996;
+  background: #36d99615;
+}
+
+.auth-callback-icon.error {
+  color: #ff7777;
+  background: #ff777715;
+}
+
+.auth-callback-brand {
+  color: #ffd524;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 5px;
+  margin-bottom: 13px;
+}
+
+.auth-callback-card h1 {
+  font-size: clamp(23px, 5vw, 30px);
+  font-weight: 800;
+  margin: 0 0 15px;
+}
+
+.auth-callback-message {
+  color: #b5c2d5;
+  font-size: 14px;
+  line-height: 1.8;
+  margin: 0;
+}
+
+.auth-callback-note {
+  margin-top: 20px;
+  padding: 13px;
+  border-radius: 12px;
+  background: #ffffff08;
+  color: #d9e2ef;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.auth-callback-link {
+  display: inline-flex;
+  justify-content: center;
+  margin-top: 30px;
+  padding: 14px 24px;
+  border-radius: 12px;
+  background: #003bff;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  transition: transform 0.25s, background 0.25s;
+}
+
+.auth-callback-link:hover {
+  background: #2455ff;
+  transform: translateY(-3px);
+}
+
+.auth-callback-card footer {
+  margin-top: 35px;
+  padding-top: 20px;
+  border-top: 1px solid #ffffff15;
+  color: #8796ac;
+  font-size: 11px;
+}
+
+.auth-callback-card footer strong {
+  color: #ffffff;
+}
+
+@media (max-width: 480px) {
+  .auth-callback-card {
+    padding: 38px 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-callback-card,
+  .auth-callback-card * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
