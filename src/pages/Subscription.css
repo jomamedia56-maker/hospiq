@@ -427,3 +427,238 @@
     transition: none;
   }
 }
+
+.subscription-bank-payment {
+  margin-top: 26px;
+  padding: 20px;
+  border: 1px solid rgba(0, 59, 255, 0.2);
+  border-radius: 18px;
+  background: rgba(0, 59, 255, 0.035);
+}
+
+.subscription-payment-heading,
+.subscription-form-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--primary, #003bff);
+}
+
+.subscription-payment-heading strong,
+.subscription-form-heading strong {
+  display: block;
+  font-size: 13px;
+  letter-spacing: 0.5px;
+}
+
+.subscription-payment-heading p {
+  margin: 5px 0 0;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.subscription-bank-details {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.subscription-bank-details > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(120, 130, 150, 0.17);
+}
+
+.subscription-bank-details span,
+.subscription-reference span {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.subscription-bank-details strong {
+  font-size: 14px;
+  text-align: right;
+}
+
+.subscription-account-number {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.subscription-account-number button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: #003bff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.subscription-bank-details .subscription-transfer-amount {
+  color: #003bff;
+  font-size: 19px;
+}
+
+.subscription-payment-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.subscription-form-heading {
+  margin-bottom: 5px;
+}
+
+.subscription-payment-form label {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.subscription-payment-form input {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid rgba(120, 130, 150, 0.3);
+  border-radius: 10px;
+  background: var(--card-bg, #fff);
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+.subscription-payment-form input:focus {
+  border-color: #003bff;
+  box-shadow: 0 0 0 3px rgba(0, 59, 255, 0.09);
+}
+
+.subscription-submit-button,
+.subscription-whatsapp-button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 50px;
+  padding: 13px 16px;
+  border: none;
+  border-radius: 11px;
+  background: #003bff;
+  color: #fff;
+  font-weight: 800;
+  font-size: 12px;
+  cursor: pointer;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.subscription-submit-button:hover,
+.subscription-whatsapp-button:hover {
+  transform: translateY(-2px);
+}
+
+.subscription-submit-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.subscription-whatsapp-button {
+  margin-top: 18px;
+  background: #128c50;
+}
+
+.subscription-payment-submitted {
+  margin-top: 24px;
+  text-align: center;
+  animation: subscriptionPopIn 0.45s ease both;
+}
+
+.subscription-submitted-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  margin-bottom: 12px;
+  border-radius: 50%;
+  background: rgba(255, 215, 36, 0.18);
+  color: #b68b00;
+}
+
+.subscription-payment-submitted h3 {
+  margin: 5px 0 10px;
+  font-size: 17px;
+}
+
+.subscription-payment-submitted > p {
+  font-size: 13px;
+  line-height: 1.7;
+  opacity: 0.75;
+}
+
+.subscription-reference {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(120, 130, 150, 0.08);
+  overflow-wrap: anywhere;
+}
+
+.subscription-reference strong {
+  font-size: 13px;
+}
+
+.subscription-whatsapp-note {
+  font-size: 11px !important;
+}
+
+.subscription-security-note {
+  font-size: 11px;
+  line-height: 1.6;
+  opacity: 0.65;
+}
+
+.subscription-form-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 11px;
+  border-radius: 9px;
+  background: rgba(220, 50, 50, 0.09);
+  color: #d74747;
+  font-size: 12px;
+}
+
+@keyframes subscriptionPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(15px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 480px) {
+  .subscription-bank-payment {
+    padding: 15px;
+  }
+
+  .subscription-bank-details > div {
+    align-items: flex-start;
+  }
+
+  .subscription-bank-details strong {
+    max-width: 60%;
+    overflow-wrap: anywhere;
+  }
+}
