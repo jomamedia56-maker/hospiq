@@ -1,11 +1,14 @@
 
--- =====================================================
+-- ============================================================
 -- HOSPIQ SECURITY AND STAFF PERMISSIONS
 -- Migration: 003
 -- Developed by JOMA'S MEDIA
--- =====================================================
+-- ============================================================
 
--- 1. SECURE HOTEL MEMBERSHIP CHECK
+-- ============================================================
+-- 1. ACTIVE HOTEL MEMBERSHIP CHECK
+-- ============================================================
+
 create or replace function public.is_hotel_member(
   p_hotel_id uuid
 )
@@ -24,7 +27,10 @@ as $$
   );
 $$;
 
--- 2. SECURE HOTEL ROLE CHECK
+-- ============================================================
+-- 2. HOTEL ROLE CHECK
+-- ============================================================
+
 create or replace function public.has_hotel_role(
   p_hotel_id uuid,
   p_roles text[]
@@ -45,40 +51,136 @@ as $$
   );
 $$;
 
-revoke all on function public.is_hotel_member(uuid) from public;
-revoke all on function public.has_hotel_role(uuid, text[]) from public;
+-- ============================================================
+-- 3. HOTEL OPERATIONAL ACCESS CHECK
+-- ============================================================
 
-grant execute on function public.is_hotel_member(uuid)
+create or replace function public.can_operate_hotel(
+  p_hotel_id uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.hotel_memberships m
+    join public.hotels h
+      on h.id = m.hotel_id
+    where m.hotel_id = p_hotel_id
+      and m.user_id = (select auth.uid())
+      and m.status = 'active'
+      and (
+        h.license_status = 'active'
+        or (
+          h.license_status = 'trialing'
+          and h.trial_ends_at > now()
+        )
+      )
+  );
+$$;
+
+-- ============================================================
+-- 4. FUNCTION PERMISSIONS
+-- ============================================================
+
+revoke all on function
+  public.is_hotel_member(uuid)
+from public, anon;
+
+revoke all on function
+  public.has_hotel_role(uuid, text[])
+from public, anon;
+
+revoke all on function
+  public.can_operate_hotel(uuid)
+from public, anon;
+
+grant execute on function
+  public.is_hotel_member(uuid)
 to authenticated;
 
-grant execute on function public.has_hotel_role(uuid, text[])
+grant execute on function
+  public.has_hotel_role(uuid, text[])
 to authenticated;
 
--- 3. PROFILES
-drop policy if exists "Users can view their own profile"
+grant execute on function
+  public.can_operate_hotel(uuid)
+to authenticated;
+
+-- ============================================================
+-- 5. PROFILE POLICIES
+-- ============================================================
+
+drop policy if exists
+  "Users can view their own profile"
+on public.profiles;
+
+drop policy if exists
+  "Users can update their own profile"
+on public.profiles;
+
+drop policy if exists
+  "Users can view own profile"
 on public.profiles;
 
 create policy "Users can view own profile"
 on public.profiles
 for select
 to authenticated
-using (id = (select auth.uid()));
+using (
+  id = (select auth.uid())
+);
 
--- 4. HOTEL WORKSPACES
-drop policy if exists "Hotel members can view their workspace"
+create policy "Users can update own full name"
+on public.profiles
+for update
+to authenticated
+using (
+  id = (select auth.uid())
+)
+with check (
+  id = (select auth.uid())
+);
+
+-- Column-level privileges established in Migration 001
+-- restrict users to updating full_name only.
+
+-- ============================================================
+-- 6. HOTEL WORKSPACE VISIBILITY
+-- ============================================================
+
+drop policy if exists
+  "Hotel members can view their workspace"
 on public.hotels;
 
-create policy "Active hotel members can view workspace"
+drop policy if exists
+  "Active hotel members can view workspace"
+on public.hotels;
+
+create policy "Active members can view hotel workspace"
 on public.hotels
 for select
 to authenticated
-using (public.is_hotel_member(id));
+using (
+  public.is_hotel_member(id)
+);
 
--- 5. HOTEL MEMBERSHIPS
-drop policy if exists "Users can view their own memberships"
+-- ============================================================
+-- 7. MEMBERSHIP VISIBILITY
+-- ============================================================
+
+drop policy if exists
+  "Users can view their own memberships"
 on public.hotel_memberships;
 
-create policy "Users and authorized managers can view memberships"
+drop policy if exists
+  "Users and authorized managers can view memberships"
+on public.hotel_memberships;
+
+create policy "Users and managers can view memberships"
 on public.hotel_memberships
 for select
 to authenticated
@@ -90,36 +192,59 @@ using (
   )
 );
 
--- 6. ROOM CATEGORIES
-create policy "Hotel members can view room categories"
+-- ============================================================
+-- 8. ROOM CATEGORY VISIBILITY
+-- ============================================================
+
+create policy "Active members can view room categories"
 on public.room_categories
 for select
 to authenticated
-using (public.is_hotel_member(hotel_id));
+using (
+  public.is_hotel_member(hotel_id)
+);
 
--- 7. ROOMS
-create policy "Hotel members can view rooms"
+-- ============================================================
+-- 9. ROOM VISIBILITY
+-- ============================================================
+
+create policy "Active members can view rooms"
 on public.rooms
 for select
 to authenticated
-using (public.is_hotel_member(hotel_id));
+using (
+  public.is_hotel_member(hotel_id)
+);
 
--- 8. GUESTS
-create policy "Hotel members can view guests"
+-- ============================================================
+-- 10. GUEST VISIBILITY
+-- ============================================================
+
+create policy "Active members can view guests"
 on public.guests
 for select
 to authenticated
-using (public.is_hotel_member(hotel_id));
+using (
+  public.is_hotel_member(hotel_id)
+);
 
--- 9. BOOKINGS
-create policy "Hotel members can view bookings"
+-- ============================================================
+-- 11. BOOKING VISIBILITY
+-- ============================================================
+
+create policy "Active members can view bookings"
 on public.bookings
 for select
 to authenticated
-using (public.is_hotel_member(hotel_id));
+using (
+  public.is_hotel_member(hotel_id)
+);
 
--- 10. PAYMENTS
-create policy "Owners and managers can view all payments"
+-- ============================================================
+-- 12. PAYMENT VISIBILITY
+-- ============================================================
+
+create policy "Owners and managers can view payments"
 on public.payments
 for select
 to authenticated
@@ -130,7 +255,7 @@ using (
   )
 );
 
-create policy "Receptionists can view payments they recorded"
+create policy "Receptionists can view recorded payments"
 on public.payments
 for select
 to authenticated
@@ -142,7 +267,10 @@ using (
   )
 );
 
--- 11. AUDIT LOGS
+-- ============================================================
+-- 13. AUDIT LOG VISIBILITY
+-- ============================================================
+
 create policy "Owners and managers can view hotel audit logs"
 on public.audit_logs
 for select
@@ -155,14 +283,18 @@ using (
   )
 );
 
--- 12. PROTECT AUDIT HISTORY
+-- ============================================================
+-- 14. PROTECT AUDIT HISTORY
+-- ============================================================
+
 create or replace function public.prevent_audit_modification()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
-  raise exception 'HOSPIQ audit records cannot be modified or deleted.';
+  raise exception
+    'HOSPIQ audit records cannot be modified or deleted.';
 end;
 $$;
 
@@ -171,9 +303,16 @@ before update or delete on public.audit_logs
 for each row
 execute function public.prevent_audit_modification();
 
--- 13. CLIENT DATABASE PRIVILEGES
--- All operational writes will go through
--- authorized backend operations.
+revoke all on function
+  public.prevent_audit_modification()
+from public, anon, authenticated;
+
+-- ============================================================
+-- 15. CLIENT DATABASE PRIVILEGES
+-- ============================================================
+
+-- Operational writes must go through trusted RPC
+-- functions called by the authenticated Worker.
 
 revoke insert, update, delete, truncate
 on public.hotels,
@@ -197,10 +336,17 @@ on public.hotels,
    public.audit_logs
 to authenticated;
 
-grant select, update
-on public.profiles
-to authenticated;
+-- ============================================================
+-- 16. PROTECT FINANCIAL AND OPERATIONAL FUNCTIONS
+-- ============================================================
 
--- =====================================================
+-- SECURITY DEFINER functions must use an empty search_path
+-- and fully qualified object names.
+
+-- Actual write permissions will be granted individually
+-- when the corresponding RPC functions are created.
+
+-- ============================================================
 -- END OF MIGRATION 003
--- =====================================================
+-- HOSPIQ | DEVELOPED BY JOMA'S MEDIA
+-- ============================================================
