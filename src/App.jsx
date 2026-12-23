@@ -1,65 +1,112 @@
 
 import { Routes, Route, Navigate } from "react-router-dom";
-import { AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 
 function Home() {
+  const messages = [
+    "SMART HOTEL MANAGEMENT",
+    "EVERY STAY. EVERY DETAIL.",
+    "HOSPIQ BY JOMA'S MEDIA"
+  ];
+
   return (
-    <main style={{
-      minHeight: "100vh",
-      display: "grid",
-      placeItems: "center",
-      padding: "24px",
-      background: "#071426",
-      color: "#fff",
-      textAlign: "center"
-    }}>
-      <div>
-        <div style={{
-          width: "64px",
-          height: "64px",
-          borderRadius: "18px",
-          background: "#003BFF",
-          display: "grid",
-          placeItems: "center",
-          margin: "0 auto 22px",
-          color: "#FFD524",
-          fontSize: "30px",
-          fontWeight: 800
-        }}>
+    <main className="hospiq-home">
+      <motion.div
+        className="hospiq-glow glow-one"
+        animate={{ scale: [1, 1.25, 1], opacity: [0.2, 0.4, 0.2] }}
+        transition={{ duration: 6, repeat: Infinity }}
+      />
+
+      <motion.div
+        className="hospiq-glow glow-two"
+        animate={{ scale: [1.2, 1, 1.2], opacity: [0.15, 0.35, 0.15] }}
+        transition={{ duration: 7, repeat: Infinity }}
+      />
+
+      <motion.div
+        className="hospiq-content"
+        initial={{ opacity: 0, y: 45, scale: 0.94 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 1, ease: "easeOut" }}
+      >
+        <motion.div
+          className="hospiq-logo"
+          animate={{ y: [0, -9, 0], rotate: [0, 3, -3, 0] }}
+          transition={{ duration: 4, repeat: Infinity }}
+        >
           H
-        </div>
+        </motion.div>
 
-        <h1 style={{
-          fontSize: "clamp(38px, 8vw, 64px)",
-          margin: "0 0 12px",
-          letterSpacing: "-3px"
-        }}>
-          HOSPIQ
-        </h1>
+        <motion.p
+          className="hospiq-label"
+          initial={{ opacity: 0, letterSpacing: "2px" }}
+          animate={{ opacity: 1, letterSpacing: "5px" }}
+          transition={{ duration: 1.2 }}
+        >
+          HOTEL MANAGEMENT SYSTEM
+        </motion.p>
 
-        <p style={{ color: "#aab6c8", fontSize: "16px" }}>
+        <motion.h1
+          initial={{ opacity: 0, scale: 0.7, y: 30 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={{ delay: 0.3, duration: 0.9, type: "spring" }}
+        >
+          HOSPIQ<span>.</span>
+        </motion.h1>
+
+        <motion.p
+          className="hospiq-tagline"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.7, duration: 0.8 }}
+        >
           Every Stay. Every Detail. Under Control.
-        </p>
+        </motion.p>
 
-        <p style={{
-          marginTop: "36px",
-          fontSize: "12px",
-          color: "#718096"
-        }}>
-          Developed by JOMA'S MEDIA
-        </p>
-      </div>
+        <motion.div
+          className="hospiq-marquee"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 1 }}
+        >
+          <motion.div
+            className="hospiq-marquee-track"
+            animate={{ x: ["0%", "-50%"] }}
+            transition={{
+              duration: 22,
+              repeat: Infinity,
+              ease: "linear"
+            }}
+          >
+            {[...messages, ...messages, ...messages, ...messages].map(
+              (message, index) => (
+                <span key={index}>
+                  {message} <b>✦</b>
+                </span>
+              )
+            )}
+          </motion.div>
+        </motion.div>
+
+        <motion.div
+          className="hospiq-brand-credit"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 1.2 }}
+        >
+          <p>Developed by <strong>JOMA'S MEDIA</strong></p>
+          <p>Powered by <strong>JOMA'S MEDIA</strong></p>
+        </motion.div>
+      </motion.div>
     </main>
   );
 }
 
 export default function App() {
   return (
-    <AnimatePresence mode="wait">
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </AnimatePresence>
+    <Routes>
+      <Route path="/" element={<Home />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }
