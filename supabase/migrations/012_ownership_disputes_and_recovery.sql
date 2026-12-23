@@ -146,10 +146,8 @@ using (
 -- =====================================================
 
 revoke all on public.hotel_ownership_support_cases
-from anon, authenticated;
+from public, anon, authenticated;
 
--- Users can only read their own cases through RLS.
--- Internal notes and assignee details are deliberately excluded.
 grant select (
   id,
   hotel_id,
@@ -192,6 +190,7 @@ declare
   v_actor uuid;
   v_case_id uuid;
   v_reference text;
+  v_authorized boolean := false;
 begin
   v_actor := auth.uid();
 
@@ -223,12 +222,53 @@ begin
     raise exception 'Description must contain between 30 and 3000 characters.';
   end if;
 
+  -- Lock workspace while authorization is checked.
   perform 1
   from public.hotels
-  where id = p_hotel_id;
+  where id = p_hotel_id
+  for update;
 
   if not found then
     raise exception 'Unable to submit a case for this workspace.';
+  end if;
+
+  -- Active hotel membership.
+  select exists (
+    select 1
+    from public.hotel_memberships
+    where hotel_id = p_hotel_id
+      and user_id = v_actor
+      and status = 'active'
+  )
+  into v_authorized;
+
+  -- Original workspace creator.
+  if not v_authorized then
+    select exists (
+      select 1
+      from public.hotels
+      where id = p_hotel_id
+        and created_by = v_actor
+    )
+    into v_authorized;
+  end if;
+
+  -- Historical ownership-transfer participant.
+  if not v_authorized then
+    select exists (
+      select 1
+      from public.hotel_ownership_transfer_requests
+      where hotel_id = p_hotel_id
+        and (
+          current_owner_id = v_actor
+          or proposed_owner_id = v_actor
+        )
+    )
+    into v_authorized;
+  end if;
+
+  if not v_authorized then
+    raise exception 'You are not authorized to submit a support case for this workspace.';
   end if;
 
   insert into public.hotel_ownership_support_cases (
@@ -269,7 +309,10 @@ begin
   );
 
   return query
-  select v_case_id, v_reference, 'submitted'::text;
+  select
+    v_case_id,
+    v_reference,
+    'submitted'::text;
 end;
 $$;
 
@@ -306,6 +349,7 @@ begin
     raise exception 'Support case not found.';
   end if;
 
+  -- Lock hotel before case.
   perform 1
   from public.hotels
   where id = v_hotel_id
@@ -315,6 +359,7 @@ begin
   into v_case
   from public.hotel_ownership_support_cases
   where id = p_case_id
+    and hotel_id = v_hotel_id
   for update;
 
   if not found then
@@ -360,11 +405,17 @@ $$;
 -- =====================================================
 -- 9. SUPER ADMIN ASSIGN CASE
 -- =====================================================
--- IMPORTANT:
--- This function is callable only by service_role.
--- The Cloudflare Worker must verify the acting user's
--- UUID against HOSPIQ_SUPER_ADMIN_USER_IDS first.
--- Never expose the service-role key to the frontend.
+-- SERVICE ROLE ONLY.
+--
+-- Cloudflare Worker requirements:
+-- 1. Authenticate the incoming user.
+-- 2. Verify their UUID against
+--    HOSPIQ_SUPER_ADMIN_USER_IDS.
+-- 3. Verify the assignee is also an authorized
+--    HOSPIQ support administrator.
+-- 4. Call this function using the service-role key.
+--
+-- Never expose the service-role key to the browser.
 
 create or replace function public.admin_assign_ownership_support_case(
   p_actor_id uuid,
@@ -445,6 +496,8 @@ $$;
 -- =====================================================
 -- 10. SUPER ADMIN REVIEW CASE
 -- =====================================================
+-- SERVICE ROLE ONLY.
+-- The Worker must authenticate and authorize p_actor_id.
 
 create or replace function public.admin_review_ownership_support_case(
   p_actor_id uuid,
@@ -514,19 +567,23 @@ begin
   set
     status = p_new_status,
     reviewed_at = now(),
+
     resolution_summary = case
       when p_new_status in ('resolved', 'rejected')
         then trim(p_resolution_summary)
       else resolution_summary
     end,
+
     resolved_at = case
       when p_new_status = 'resolved' then now()
       else null
     end,
+
     internal_notes = coalesce(
       p_internal_notes,
       internal_notes
     )
+
   where id = p_case_id;
 
   insert into public.audit_logs (
@@ -545,13 +602,16 @@ begin
     'ownership_support_case_reviewed',
     'ownership_support_case',
     p_case_id,
+
     jsonb_build_object(
       'status', v_case.status,
       'assigned_to', v_case.assigned_to
     ),
+
     jsonb_build_object(
       'status', p_new_status
     ),
+
     jsonb_build_object(
       'resolution_summary', p_resolution_summary
     )
@@ -564,39 +624,47 @@ $$;
 -- 11. FUNCTION PERMISSIONS
 -- =====================================================
 
-revoke all on function public.submit_hotel_ownership_support_case(
+revoke all on function
+public.submit_hotel_ownership_support_case(
   uuid, text, text, text
 )
 from public, anon;
 
-revoke all on function public.withdraw_hotel_ownership_support_case(uuid)
+revoke all on function
+public.withdraw_hotel_ownership_support_case(uuid)
 from public, anon;
 
-revoke all on function public.admin_assign_ownership_support_case(
+revoke all on function
+public.admin_assign_ownership_support_case(
   uuid, uuid, uuid
 )
 from public, anon, authenticated;
 
-revoke all on function public.admin_review_ownership_support_case(
+revoke all on function
+public.admin_review_ownership_support_case(
   uuid, uuid, text, text, text
 )
 from public, anon, authenticated;
 
 
-grant execute on function public.submit_hotel_ownership_support_case(
+grant execute on function
+public.submit_hotel_ownership_support_case(
   uuid, text, text, text
 )
 to authenticated;
 
-grant execute on function public.withdraw_hotel_ownership_support_case(uuid)
+grant execute on function
+public.withdraw_hotel_ownership_support_case(uuid)
 to authenticated;
 
-grant execute on function public.admin_assign_ownership_support_case(
+grant execute on function
+public.admin_assign_ownership_support_case(
   uuid, uuid, uuid
 )
 to service_role;
 
-grant execute on function public.admin_review_ownership_support_case(
+grant execute on function
+public.admin_review_ownership_support_case(
   uuid, uuid, text, text, text
 )
 to service_role;
