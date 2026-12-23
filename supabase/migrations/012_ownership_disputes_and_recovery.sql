@@ -5,7 +5,10 @@
 -- Developed by JOMA'S MEDIA
 -- =====================================================
 
+
+-- =====================================================
 -- 1. OWNERSHIP SUPPORT CASES
+-- =====================================================
 
 create table public.hotel_ownership_support_cases (
   id uuid primary key default public.gen_random_uuid(),
@@ -66,8 +69,18 @@ create table public.hotel_ownership_support_cases (
       (status <> 'resolved' or resolved_at is not null)
       and
       (status <> 'rejected' or reviewed_at is not null)
+      and
+      (
+        status not in ('resolved', 'rejected')
+        or resolution_summary is not null
+      )
     )
 );
+
+
+-- =====================================================
+-- 2. INDEXES
+-- =====================================================
 
 create index ownership_support_hotel_idx
 on public.hotel_ownership_support_cases(hotel_id);
@@ -81,8 +94,13 @@ on public.hotel_ownership_support_cases(status);
 create index ownership_support_created_idx
 on public.hotel_ownership_support_cases(created_at desc);
 
+create index ownership_support_assignee_idx
+on public.hotel_ownership_support_cases(assigned_to);
 
--- 2. PREVENT DUPLICATE OPEN CASES
+
+-- =====================================================
+-- 3. PREVENT DUPLICATE OPEN CASES
+-- =====================================================
 
 create unique index one_open_recovery_case_per_user_hotel
 on public.hotel_ownership_support_cases(
@@ -97,7 +115,9 @@ where status in (
 );
 
 
--- 3. UPDATED AT TRIGGER
+-- =====================================================
+-- 4. UPDATED AT TRIGGER
+-- =====================================================
 
 create trigger set_ownership_support_updated_at
 before update on public.hotel_ownership_support_cases
@@ -105,7 +125,9 @@ for each row
 execute function public.set_updated_at();
 
 
--- 4. ROW LEVEL SECURITY
+-- =====================================================
+-- 5. ROW LEVEL SECURITY
+-- =====================================================
 
 alter table public.hotel_ownership_support_cases
 enable row level security;
@@ -115,20 +137,41 @@ on public.hotel_ownership_support_cases
 for select
 to authenticated
 using (
-  submitted_by = auth.uid()
+  submitted_by = (select auth.uid())
 );
 
 
--- 5. RESTRICT DIRECT WRITES
+-- =====================================================
+-- 6. RESTRICT DIRECT WRITES AND PRIVATE COLUMNS
+-- =====================================================
 
 revoke all on public.hotel_ownership_support_cases
 from anon, authenticated;
 
-grant select on public.hotel_ownership_support_cases
+-- Users can only read their own cases through RLS.
+-- Internal notes and assignee details are deliberately excluded.
+grant select (
+  id,
+  hotel_id,
+  submitted_by,
+  case_type,
+  subject,
+  description,
+  status,
+  support_reference,
+  resolution_summary,
+  reviewed_at,
+  resolved_at,
+  created_at,
+  updated_at
+)
+on public.hotel_ownership_support_cases
 to authenticated;
 
 
--- 6. SUBMIT OWNERSHIP SUPPORT CASE
+-- =====================================================
+-- 7. SUBMIT OWNERSHIP SUPPORT CASE
+-- =====================================================
 
 create or replace function public.submit_hotel_ownership_support_case(
   p_hotel_id uuid,
@@ -160,7 +203,7 @@ begin
     raise exception 'A hotel workspace is required.';
   end if;
 
-  if p_case_type not in (
+  if p_case_type is null or p_case_type not in (
     'account_recovery',
     'ownership_dispute',
     'ownership_review'
@@ -180,8 +223,6 @@ begin
     raise exception 'Description must contain between 30 and 3000 characters.';
   end if;
 
-  -- Confirm that the workspace exists.
-  -- This does not grant the submitter access to it.
   perform 1
   from public.hotels
   where id = p_hotel_id;
@@ -204,15 +245,9 @@ begin
     trim(p_subject),
     trim(p_description)
   )
-  returning
-    id,
-    support_reference
-  into
-    v_case_id,
-    v_reference;
+  returning id, support_reference
+  into v_case_id, v_reference;
 
-  -- Record the submission without exposing private
-  -- evidence or internal review information.
   insert into public.audit_logs (
     hotel_id,
     actor_id,
@@ -234,15 +269,14 @@ begin
   );
 
   return query
-  select
-    v_case_id,
-    v_reference,
-    'submitted'::text;
+  select v_case_id, v_reference, 'submitted'::text;
 end;
 $$;
 
 
--- 7. WITHDRAW OWN SUPPORT CASE
+-- =====================================================
+-- 8. WITHDRAW OWN SUPPORT CASE
+-- =====================================================
 
 create or replace function public.withdraw_hotel_ownership_support_case(
   p_case_id uuid
@@ -254,6 +288,7 @@ set search_path = ''
 as $$
 declare
   v_actor uuid;
+  v_hotel_id uuid;
   v_case public.hotel_ownership_support_cases%rowtype;
 begin
   v_actor := auth.uid();
@@ -261,6 +296,20 @@ begin
   if v_actor is null then
     raise exception 'Authentication required.';
   end if;
+
+  select hotel_id
+  into v_hotel_id
+  from public.hotel_ownership_support_cases
+  where id = p_case_id;
+
+  if not found then
+    raise exception 'Support case not found.';
+  end if;
+
+  perform 1
+  from public.hotels
+  where id = v_hotel_id
+  for update;
 
   select *
   into v_case
@@ -308,31 +357,252 @@ end;
 $$;
 
 
--- 8. FUNCTION PERMISSIONS
+-- =====================================================
+-- 9. SUPER ADMIN ASSIGN CASE
+-- =====================================================
+-- IMPORTANT:
+-- This function is callable only by service_role.
+-- The Cloudflare Worker must verify the acting user's
+-- UUID against HOSPIQ_SUPER_ADMIN_USER_IDS first.
+-- Never expose the service-role key to the frontend.
+
+create or replace function public.admin_assign_ownership_support_case(
+  p_actor_id uuid,
+  p_case_id uuid,
+  p_assigned_to uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_case public.hotel_ownership_support_cases%rowtype;
+begin
+  if p_actor_id is null or p_assigned_to is null then
+    raise exception 'Administrator and assignee are required.';
+  end if;
+
+  select *
+  into v_case
+  from public.hotel_ownership_support_cases
+  where id = p_case_id
+  for update;
+
+  if not found then
+    raise exception 'Support case not found.';
+  end if;
+
+  if v_case.status not in (
+    'submitted',
+    'under_review',
+    'more_information_required'
+  ) then
+    raise exception 'This case cannot be assigned.';
+  end if;
+
+  if not exists (
+    select 1
+    from auth.users
+    where id = p_assigned_to
+  ) then
+    raise exception 'The selected assignee does not exist.';
+  end if;
+
+  update public.hotel_ownership_support_cases
+  set
+    assigned_to = p_assigned_to,
+    status = case
+      when status = 'submitted' then 'under_review'
+      else status
+    end,
+    reviewed_at = coalesce(reviewed_at, now())
+  where id = p_case_id;
+
+  insert into public.audit_logs (
+    hotel_id,
+    actor_id,
+    action,
+    entity_type,
+    entity_id,
+    details
+  )
+  values (
+    v_case.hotel_id,
+    p_actor_id,
+    'ownership_support_case_assigned',
+    'ownership_support_case',
+    p_case_id,
+    jsonb_build_object(
+      'previous_assignee', v_case.assigned_to,
+      'new_assignee', p_assigned_to
+    )
+  );
+end;
+$$;
+
+
+-- =====================================================
+-- 10. SUPER ADMIN REVIEW CASE
+-- =====================================================
+
+create or replace function public.admin_review_ownership_support_case(
+  p_actor_id uuid,
+  p_case_id uuid,
+  p_new_status text,
+  p_resolution_summary text default null,
+  p_internal_notes text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_case public.hotel_ownership_support_cases%rowtype;
+begin
+  if p_actor_id is null then
+    raise exception 'Administrator identity is required.';
+  end if;
+
+  if p_new_status is null or p_new_status not in (
+    'under_review',
+    'more_information_required',
+    'resolved',
+    'rejected'
+  ) then
+    raise exception 'Invalid support case review status.';
+  end if;
+
+  if p_resolution_summary is not null
+     and char_length(trim(p_resolution_summary)) > 3000 then
+    raise exception 'Resolution summary cannot exceed 3000 characters.';
+  end if;
+
+  if p_internal_notes is not null
+     and char_length(trim(p_internal_notes)) > 5000 then
+    raise exception 'Internal notes cannot exceed 5000 characters.';
+  end if;
+
+  if p_new_status in ('resolved', 'rejected')
+     and (
+       p_resolution_summary is null
+       or char_length(trim(p_resolution_summary)) < 10
+     ) then
+    raise exception 'A resolution summary of at least 10 characters is required.';
+  end if;
+
+  select *
+  into v_case
+  from public.hotel_ownership_support_cases
+  where id = p_case_id
+  for update;
+
+  if not found then
+    raise exception 'Support case not found.';
+  end if;
+
+  if v_case.status not in (
+    'submitted',
+    'under_review',
+    'more_information_required'
+  ) then
+    raise exception 'This case is already closed and cannot be reviewed.';
+  end if;
+
+  update public.hotel_ownership_support_cases
+  set
+    status = p_new_status,
+    reviewed_at = now(),
+    resolution_summary = case
+      when p_new_status in ('resolved', 'rejected')
+        then trim(p_resolution_summary)
+      else resolution_summary
+    end,
+    resolved_at = case
+      when p_new_status = 'resolved' then now()
+      else null
+    end,
+    internal_notes = coalesce(
+      p_internal_notes,
+      internal_notes
+    )
+  where id = p_case_id;
+
+  insert into public.audit_logs (
+    hotel_id,
+    actor_id,
+    action,
+    entity_type,
+    entity_id,
+    old_values,
+    new_values,
+    details
+  )
+  values (
+    v_case.hotel_id,
+    p_actor_id,
+    'ownership_support_case_reviewed',
+    'ownership_support_case',
+    p_case_id,
+    jsonb_build_object(
+      'status', v_case.status,
+      'assigned_to', v_case.assigned_to
+    ),
+    jsonb_build_object(
+      'status', p_new_status
+    ),
+    jsonb_build_object(
+      'resolution_summary', p_resolution_summary
+    )
+  );
+end;
+$$;
+
+
+-- =====================================================
+-- 11. FUNCTION PERMISSIONS
+-- =====================================================
 
 revoke all on function public.submit_hotel_ownership_support_case(
-  uuid,
-  text,
-  text,
-  text
+  uuid, text, text, text
 )
 from public, anon;
 
 revoke all on function public.withdraw_hotel_ownership_support_case(uuid)
 from public, anon;
 
+revoke all on function public.admin_assign_ownership_support_case(
+  uuid, uuid, uuid
+)
+from public, anon, authenticated;
+
+revoke all on function public.admin_review_ownership_support_case(
+  uuid, uuid, text, text, text
+)
+from public, anon, authenticated;
+
+
 grant execute on function public.submit_hotel_ownership_support_case(
-  uuid,
-  text,
-  text,
-  text
+  uuid, text, text, text
 )
 to authenticated;
 
 grant execute on function public.withdraw_hotel_ownership_support_case(uuid)
 to authenticated;
 
+grant execute on function public.admin_assign_ownership_support_case(
+  uuid, uuid, uuid
+)
+to service_role;
+
+grant execute on function public.admin_review_ownership_support_case(
+  uuid, uuid, text, text, text
+)
+to service_role;
+
 
 -- =====================================================
 -- END OF MIGRATION 012
+-- DEVELOPED BY JOMA'S MEDIA
 -- =====================================================
