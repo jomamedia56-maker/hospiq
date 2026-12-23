@@ -1,8 +1,10 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useRef,
   useState
 } from "react";
 
@@ -14,6 +16,8 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  const authEventVersion = useRef(0);
 
   useEffect(() => {
     if (!supabase) {
@@ -29,6 +33,8 @@ export function AuthProvider({ children }) {
       (_event, currentSession) => {
         if (!mounted) return;
 
+        authEventVersion.current += 1;
+
         setSession(currentSession);
         setUser(currentSession?.user ?? null);
         setLoading(false);
@@ -36,25 +42,33 @@ export function AuthProvider({ children }) {
     );
 
     async function loadSession() {
+      const startingVersion = authEventVersion.current;
+
       try {
         const { data, error } =
           await supabase.auth.getSession();
 
         if (error) throw error;
 
-        if (mounted) {
-          setSession(data.session);
+        if (
+          mounted &&
+          authEventVersion.current === startingVersion
+        ) {
+          setSession(data.session ?? null);
           setUser(data.session?.user ?? null);
         }
-      } catch (error) {
-        console.error("Session loading error:", error);
-
-        if (mounted) {
+      } catch {
+        if (
+          mounted &&
+          authEventVersion.current === startingVersion
+        ) {
           setSession(null);
           setUser(null);
         }
       } finally {
-        if (mounted) setLoading(false);
+        if (mounted) {
+          setLoading(false);
+        }
       }
     }
 
@@ -66,18 +80,20 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  async function signOut() {
+  const signOut = useCallback(async () => {
     if (!supabase) {
-      throw new Error("Authentication is not configured.");
+      throw new Error(
+        "Authentication is not configured."
+      );
     }
 
     const { error } = await supabase.auth.signOut();
 
     if (error) throw error;
 
-    setUser(null);
     setSession(null);
-  }
+    setUser(null);
+  }, []);
 
   return (
     <AuthContext.Provider
