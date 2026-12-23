@@ -9,6 +9,24 @@ const json = (data, status = 200, headers = {}) =>
     }
   });
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const LICENSE_FEE = 100000;
+const PAYMENT_BANK = "OPay";
+const PAYMENT_ACCOUNT_NUMBER = "6100337072";
+const PAYMENT_ACCOUNT_NAME = "JOMAS MEDIA";
+const SUPPORT_WHATSAPP = "2349112825112";
+
+class SupabaseError extends Error {
+  constructor(message, status, code) {
+    super(message);
+    this.name = "SupabaseError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 function getCorsHeaders(request, env) {
   const origin = request.headers.get("Origin");
 
@@ -17,7 +35,10 @@ function getCorsHeaders(request, env) {
     .map(value => value.trim())
     .filter(Boolean);
 
-  if (origin && !allowedOrigins.includes(origin)) return null;
+  // Browser requests must come from an explicitly allowed origin.
+  if (origin && !allowedOrigins.includes(origin)) {
+    return null;
+  }
 
   return {
     ...(origin ? { "Access-Control-Allow-Origin": origin } : {}),
@@ -32,7 +53,35 @@ function missingEnvironment(env, keys) {
 }
 
 function getSupabaseUrl(env) {
+  if (!env.SUPABASE_URL) {
+    throw new Error("Supabase URL is not configured.");
+  }
+
   return env.SUPABASE_URL.replace(/\/$/, "");
+}
+
+function cleanText(value, maxLength = 150) {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, maxLength);
+}
+
+function isValidUuid(value) {
+  return typeof value === "string" && UUID_REGEX.test(value);
+}
+
+function getSuperAdminIds(env) {
+  return (env.HOSPIQ_SUPER_ADMIN_USER_IDS || "")
+    .split(",")
+    .map(value => value.trim())
+    .filter(isValidUuid);
+}
+
+function isSuperAdminConfigured(env) {
+  return getSuperAdminIds(env).length > 0;
+}
+
+function isSuperAdmin(user, env) {
+  return getSuperAdminIds(env).includes(user.id);
 }
 
 async function authenticate(request, env) {
@@ -40,7 +89,7 @@ async function authenticate(request, env) {
 
   if (!authorization?.startsWith("Bearer ")) return null;
 
-  const token = authorization.slice(7);
+  const token = authorization.slice(7).trim();
   if (!token) return null;
 
   const response = await fetch(
@@ -56,7 +105,13 @@ async function authenticate(request, env) {
   if (!response.ok) return null;
 
   const user = await response.json();
-  return user?.id && user?.email ? user : null;
+
+  // HOSPIQ accounts must use verified email addresses.
+  if (!user?.id || !user?.email || !user?.email_confirmed_at) {
+    return null;
+  }
+
+  return user;
 }
 
 async function supabaseAdminRequest(env, path, options = {}) {
@@ -79,14 +134,77 @@ async function supabaseAdminRequest(env, path, options = {}) {
   const responseText = await response.text();
 
   if (!response.ok) {
-    console.error("Supabase request failed:", response.status, responseText);
-    throw new Error("Database operation failed.");
+    let details = {};
+
+    try {
+      details = JSON.parse(responseText);
+    } catch {
+      // Do not expose raw database responses to users.
+    }
+
+    console.error("Supabase request failed:", {
+      status: response.status,
+      code: details.code || null,
+      message: details.message || null
+    });
+
+    throw new SupabaseError(
+      "Database operation failed.",
+      response.status,
+      details.code || null
+    );
   }
 
   if (!responseText) return null;
 
-  return JSON.parse(responseText);
+  try {
+    return JSON.parse(responseText);
+  } catch {
+    throw new Error("Invalid database response.");
+  }
 }
+
+async function requireUser(request, env, cors) {
+  const user = await authenticate(request, env);
+
+  if (!user) {
+    return {
+      error: json({
+        error: "Authentication required. Please sign in with a verified email address."
+      }, 401, cors)
+    };
+  }
+
+  return { user };
+}
+
+async function requireSuperAdmin(request, env, cors) {
+  if (!isSuperAdminConfigured(env)) {
+    return {
+      error: json({
+        error: "Super Admin access is not configured."
+      }, 503, cors)
+    };
+  }
+
+  const auth = await requireUser(request, env, cors);
+
+  if (auth.error) return auth;
+
+  if (!isSuperAdmin(auth.user, env)) {
+    return {
+      error: json({
+        error: "Super Admin access required."
+      }, 403, cors)
+    };
+  }
+
+  return auth;
+}
+
+// =====================================================
+// LICENCE STATE
+// =====================================================
 
 function getLicenseState(hotel) {
   const now = Date.now();
@@ -122,11 +240,17 @@ function getLicenseState(hotel) {
     trial_ends_at: hotel.trial_ends_at || null,
     trial_days_remaining: remainingDays,
     trial_expired: trialExpired,
-    license_amount_ngn: Number(hotel.license_amount_ngn || 100000),
+    license_amount_ngn: Number(
+      hotel.license_amount_ngn || LICENSE_FEE
+    ),
     operational_access: trialValid || activeLicense,
     payment_required: !activeLicense && !trialValid
   };
 }
+
+// =====================================================
+// USER WORKSPACES
+// =====================================================
 
 async function getUserWorkspaces(user, env) {
   const membershipQuery = new URLSearchParams({
@@ -140,7 +264,9 @@ async function getUserWorkspaces(user, env) {
     `hotel_memberships?${membershipQuery}`
   );
 
-  if (!Array.isArray(memberships) || !memberships.length) return [];
+  if (!Array.isArray(memberships) || !memberships.length) {
+    return [];
+  }
 
   const hotelIds = memberships.map(item => item.hotel_id);
 
@@ -149,7 +275,10 @@ async function getUserWorkspaces(user, env) {
     select: "id,hotel_name,license_status,trial_started_at,trial_ends_at,license_amount_ngn"
   });
 
-  const hotels = await supabaseAdminRequest(env, `hotels?${hotelQuery}`);
+  const hotels = await supabaseAdminRequest(
+    env,
+    `hotels?${hotelQuery}`
+  );
 
   if (!Array.isArray(hotels)) {
     throw new Error("Invalid hotel response.");
@@ -157,7 +286,10 @@ async function getUserWorkspaces(user, env) {
 
   return memberships
     .map(membership => {
-      const hotel = hotels.find(item => item.id === membership.hotel_id);
+      const hotel = hotels.find(
+        item => item.id === membership.hotel_id
+      );
+
       if (!hotel) return null;
 
       const license = getLicenseState(hotel);
@@ -184,31 +316,9 @@ async function getUserWorkspaces(user, env) {
     .filter(Boolean);
 }
 
-function cleanText(value, maxLength = 150) {
-  if (typeof value !== "string") return "";
-  return value.trim().slice(0, maxLength);
-}
-
-function isSuperAdmin(user, env) {
-  const allowedIds = (env.HOSPIQ_SUPER_ADMIN_USER_IDS || "")
-    .split(",")
-    .map(value => value.trim())
-    .filter(Boolean);
-
-  return allowedIds.includes(user.id);
-}
-
-async function requireUser(request, env, cors) {
-  const user = await authenticate(request, env);
-
-  if (!user) {
-    return {
-      error: json({ error: "Authentication required." }, 401, cors)
-    };
-  }
-
-  return { user };
-}
+// =====================================================
+// REGISTRATION
+// =====================================================
 
 async function registerHotel(request, env, cors) {
   let body;
@@ -216,7 +326,9 @@ async function registerHotel(request, env, cors) {
   try {
     body = await request.json();
   } catch {
-    return json({ error: "Invalid request data." }, 400, cors);
+    return json({
+      error: "Invalid request data."
+    }, 400, cors);
   }
 
   const fullName = cleanText(body.full_name, 100);
@@ -242,7 +354,9 @@ async function registerHotel(request, env, cors) {
   }
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return json({ error: "Enter a valid email address." }, 400, cors);
+    return json({
+      error: "Enter a valid email address."
+    }, 400, cors);
   }
 
   if (password.length < 12) {
@@ -257,7 +371,9 @@ async function registerHotel(request, env, cors) {
     }, 400, cors);
   }
 
-  const signupUrl = new URL(`${getSupabaseUrl(env)}/auth/v1/signup`);
+  const signupUrl = new URL(
+    `${getSupabaseUrl(env)}/auth/v1/signup`
+  );
 
   if (env.APP_URL) {
     signupUrl.searchParams.set(
@@ -318,11 +434,16 @@ async function submitLicensePayment(request, env, cors) {
   try {
     body = await request.json();
   } catch {
-    return json({ error: "Invalid payment submission." }, 400, cors);
+    return json({
+      error: "Invalid payment submission."
+    }, 400, cors);
   }
 
   const hotelId = cleanText(body.hotel_id, 50);
-  const bankReference = cleanText(body.bank_transfer_reference, 120);
+  const bankReference = cleanText(
+    body.bank_transfer_reference,
+    120
+  );
   const senderName = cleanText(body.sender_name, 120);
 
   if (!hotelId || !bankReference || !senderName) {
@@ -331,8 +452,10 @@ async function submitLicensePayment(request, env, cors) {
     }, 400, cors);
   }
 
-  if (!/^[0-9a-f-]{36}$/i.test(hotelId)) {
-    return json({ error: "Invalid hotel workspace." }, 400, cors);
+  if (!isValidUuid(hotelId)) {
+    return json({
+      error: "Invalid hotel workspace."
+    }, 400, cors);
   }
 
   const membershipQuery = new URLSearchParams({
@@ -359,16 +482,34 @@ async function submitLicensePayment(request, env, cors) {
     select: "id,hotel_name,license_status"
   });
 
-  const hotels = await supabaseAdminRequest(env, `hotels?${hotelQuery}`);
+  const hotels = await supabaseAdminRequest(
+    env,
+    `hotels?${hotelQuery}`
+  );
+
   const hotel = hotels?.[0];
 
   if (!hotel) {
-    return json({ error: "Hotel workspace not found." }, 404, cors);
+    return json({
+      error: "Hotel workspace not found."
+    }, 404, cors);
   }
 
   if (hotel.license_status === "active") {
     return json({
       error: "This hotel already has an active licence."
+    }, 409, cors);
+  }
+
+  const allowedPaymentStatuses = [
+    "pending",
+    "trialing",
+    "expired"
+  ];
+
+  if (!allowedPaymentStatuses.includes(hotel.license_status)) {
+    return json({
+      error: "This hotel is not currently eligible for licence payment."
     }, 409, cors);
   }
 
@@ -404,17 +545,24 @@ async function submitLicensePayment(request, env, cors) {
           bank_transfer_reference: bankReference,
           sender_name: senderName,
           submitted_by: auth.user.id,
-          amount_ngn: 100000,
+          amount_ngn: LICENSE_FEE,
           currency: "NGN",
           payment_gateway: "manual_bank_transfer",
           payment_status: "pending"
         }
       }
     );
-  } catch {
-    return json({
-      error: "This transfer reference may already have been submitted. Please check your details or contact support."
-    }, 409, cors);
+  } catch (error) {
+    if (
+      error instanceof SupabaseError &&
+      error.code === "23505"
+    ) {
+      return json({
+        error: "This transfer reference has already been submitted, or another payment is awaiting verification for this hotel."
+      }, 409, cors);
+    }
+
+    throw error;
   }
 
   const payment = payments?.[0];
@@ -433,11 +581,11 @@ async function submitLicensePayment(request, env, cors) {
     `Bank transfer reference: ${payment.bank_transfer_reference}`,
     "Amount: NGN 100,000",
     "",
-    "Please verify my payment and activate my HOSPIQ subscription."
+    "Please verify my payment and activate my HOSPIQ licence."
   ].join("\n");
 
   const whatsappUrl =
-    `https://wa.me/2349112825112?text=${encodeURIComponent(message)}`;
+    `https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(message)}`;
 
   return json({
     success: true,
@@ -447,13 +595,14 @@ async function submitLicensePayment(request, env, cors) {
       payment_reference: payment.payment_reference,
       bank_transfer_reference: payment.bank_transfer_reference,
       amount_ngn: payment.amount_ngn,
+      currency: payment.currency,
       payment_status: payment.payment_status
     },
     whatsapp_url: whatsappUrl,
     payment_account: {
-      bank: "OPay",
-      account_number: "6100337072",
-      account_name: "JOMAS MEDIA"
+      bank: PAYMENT_BANK,
+      account_number: PAYMENT_ACCOUNT_NUMBER,
+      account_name: PAYMENT_ACCOUNT_NAME
     }
   }, 201, cors);
 }
@@ -467,10 +616,15 @@ async function getLicensePaymentStatus(request, env, cors) {
   if (auth.error) return auth.error;
 
   const url = new URL(request.url);
-  const hotelId = cleanText(url.searchParams.get("hotel_id"), 50);
+  const hotelId = cleanText(
+    url.searchParams.get("hotel_id"),
+    50
+  );
 
-  if (!/^[0-9a-f-]{36}$/i.test(hotelId)) {
-    return json({ error: "A valid hotel workspace is required." }, 400, cors);
+  if (!isValidUuid(hotelId)) {
+    return json({
+      error: "A valid hotel workspace is required."
+    }, 400, cors);
   }
 
   const membershipQuery = new URLSearchParams({
@@ -494,7 +648,7 @@ async function getLicensePaymentStatus(request, env, cors) {
 
   const paymentQuery = new URLSearchParams({
     hotel_id: `eq.${hotelId}`,
-    select: "id,hotel_id,payment_reference,bank_transfer_reference,sender_name,amount_ngn,currency,payment_status,created_at,verified_at,verification_notes",
+    select: "id,hotel_id,payment_reference,bank_transfer_reference,sender_name,amount_ngn,currency,payment_status,created_at,verified_at",
     order: "created_at.desc",
     limit: "1"
   });
@@ -542,13 +696,19 @@ async function getLicensePaymentStatus(request, env, cors) {
     ].join("\n");
 
     whatsappUrl =
-      `https://wa.me/2349112825112?text=${encodeURIComponent(message)}`;
+      `https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(message)}`;
   }
 
   return json({
     success: true,
     payment,
-    whatsapp_url: whatsappUrl
+    whatsapp_url: whatsappUrl,
+    customer_message:
+      payment.payment_status === "rejected"
+        ? "Your payment submission was not approved. Please contact JOMA'S MEDIA before submitting another payment."
+        : payment.payment_status === "successful"
+          ? "Your payment has been verified."
+          : "Your payment is awaiting verification."
   }, 200, cors);
 }
 
@@ -557,17 +717,14 @@ async function getLicensePaymentStatus(request, env, cors) {
 // =====================================================
 
 async function listPendingPayments(request, env, cors) {
-  const auth = await requireUser(request, env, cors);
+  const auth = await requireSuperAdmin(request, env, cors);
   if (auth.error) return auth.error;
-
-  if (!isSuperAdmin(auth.user, env)) {
-    return json({ error: "Super Admin access required." }, 403, cors);
-  }
 
   const query = new URLSearchParams({
     payment_status: "eq.pending",
     select: "id,hotel_id,payment_reference,bank_transfer_reference,sender_name,submitted_by,amount_ngn,currency,payment_status,created_at",
-    order: "created_at.asc"
+    order: "created_at.asc",
+    limit: "200"
   });
 
   const payments = await supabaseAdminRequest(
@@ -575,7 +732,9 @@ async function listPendingPayments(request, env, cors) {
     `hotel_license_payments?${query}`
   );
 
-  const hotelIds = [...new Set((payments || []).map(p => p.hotel_id))];
+  const hotelIds = [
+    ...new Set((payments || []).map(payment => payment.hotel_id))
+  ];
 
   let hotels = [];
 
@@ -585,12 +744,17 @@ async function listPendingPayments(request, env, cors) {
       select: "id,hotel_name"
     });
 
-    hotels = await supabaseAdminRequest(env, `hotels?${hotelQuery}`);
+    hotels = await supabaseAdminRequest(
+      env,
+      `hotels?${hotelQuery}`
+    );
   }
 
   const results = (payments || []).map(payment => ({
     ...payment,
-    hotel_name: hotels.find(h => h.id === payment.hotel_id)?.hotel_name || "Unknown hotel"
+    hotel_name:
+      hotels.find(hotel => hotel.id === payment.hotel_id)?.hotel_name ||
+      "Unknown hotel"
   }));
 
   return json({
@@ -605,25 +769,25 @@ async function listPendingPayments(request, env, cors) {
 // =====================================================
 
 async function verifyLicensePayment(request, env, cors) {
-  const auth = await requireUser(request, env, cors);
+  const auth = await requireSuperAdmin(request, env, cors);
   if (auth.error) return auth.error;
-
-  if (!isSuperAdmin(auth.user, env)) {
-    return json({ error: "Super Admin access required." }, 403, cors);
-  }
 
   let body;
 
   try {
     body = await request.json();
   } catch {
-    return json({ error: "Invalid verification request." }, 400, cors);
+    return json({
+      error: "Invalid verification request."
+    }, 400, cors);
   }
 
   const paymentId = cleanText(body.payment_id, 50);
 
-  if (!/^[0-9a-f-]{36}$/i.test(paymentId)) {
-    return json({ error: "Invalid payment ID." }, 400, cors);
+  if (!isValidUuid(paymentId)) {
+    return json({
+      error: "Invalid payment ID."
+    }, 400, cors);
   }
 
   if (body.bank_credit_confirmed !== true) {
@@ -635,7 +799,7 @@ async function verifyLicensePayment(request, env, cors) {
   const query = new URLSearchParams({
     id: `eq.${paymentId}`,
     payment_status: "eq.pending",
-    select: "id,hotel_id,payment_reference,bank_transfer_reference"
+    select: "id,hotel_id,payment_reference,bank_transfer_reference,amount_ngn,currency,payment_gateway"
   });
 
   const pending = await supabaseAdminRequest(
@@ -651,6 +815,17 @@ async function verifyLicensePayment(request, env, cors) {
     }, 404, cors);
   }
 
+  // Validate the database record before allowing activation.
+  if (
+    payment.amount_ngn !== LICENSE_FEE ||
+    payment.currency !== "NGN" ||
+    payment.payment_gateway !== "manual_bank_transfer"
+  ) {
+    return json({
+      error: "This payment record does not meet HOSPIQ licence payment requirements. Do not activate it."
+    }, 409, cors);
+  }
+
   const updated = await supabaseAdminRequest(
     env,
     `hotel_license_payments?id=eq.${paymentId}&payment_status=eq.pending`,
@@ -661,7 +836,8 @@ async function verifyLicensePayment(request, env, cors) {
         payment_status: "successful",
         verified_by: auth.user.id,
         verified_at: new Date().toISOString(),
-        verification_notes: cleanText(body.verification_notes, 500) ||
+        verification_notes:
+          cleanText(body.verification_notes, 500) ||
           "Actual bank credit independently confirmed by JOMA'S MEDIA."
       }
     }
@@ -669,14 +845,20 @@ async function verifyLicensePayment(request, env, cors) {
 
   if (!updated?.length) {
     return json({
-      error: "Payment was not updated. Refresh the payment list."
+      error: "Payment was not updated. It may already have been processed. Refresh the payment list."
     }, 409, cors);
   }
 
+  // Migration 007 automatically activates the hotel through its database trigger.
   return json({
     success: true,
     message: "Payment verified. The hotel licence has been activated.",
-    payment: updated[0]
+    payment: {
+      id: updated[0].id,
+      payment_reference: updated[0].payment_reference,
+      payment_status: updated[0].payment_status,
+      verified_at: updated[0].verified_at
+    }
   }, 200, cors);
 }
 
@@ -685,25 +867,23 @@ async function verifyLicensePayment(request, env, cors) {
 // =====================================================
 
 async function rejectLicensePayment(request, env, cors) {
-  const auth = await requireUser(request, env, cors);
+  const auth = await requireSuperAdmin(request, env, cors);
   if (auth.error) return auth.error;
-
-  if (!isSuperAdmin(auth.user, env)) {
-    return json({ error: "Super Admin access required." }, 403, cors);
-  }
 
   let body;
 
   try {
     body = await request.json();
   } catch {
-    return json({ error: "Invalid rejection request." }, 400, cors);
+    return json({
+      error: "Invalid rejection request."
+    }, 400, cors);
   }
 
   const paymentId = cleanText(body.payment_id, 50);
   const reason = cleanText(body.reason, 500);
 
-  if (!/^[0-9a-f-]{36}$/i.test(paymentId) || !reason) {
+  if (!isValidUuid(paymentId) || !reason) {
     return json({
       error: "A valid payment ID and rejection reason are required."
     }, 400, cors);
@@ -727,13 +907,18 @@ async function rejectLicensePayment(request, env, cors) {
   if (!updated?.length) {
     return json({
       error: "Pending payment not found or already processed."
-    }, 404, cors);
+    }, 409, cors);
   }
 
   return json({
     success: true,
     message: "Payment submission rejected.",
-    payment: updated[0]
+    payment: {
+      id: updated[0].id,
+      payment_reference: updated[0].payment_reference,
+      payment_status: updated[0].payment_status,
+      verified_at: updated[0].verified_at
+    }
   }, 200, cors);
 }
 
@@ -746,11 +931,16 @@ export default {
     const cors = getCorsHeaders(request, env);
 
     if (!cors) {
-      return json({ error: "Origin not allowed." }, 403);
+      return json({
+        error: "Origin not allowed. Check the API CORS configuration."
+      }, 403);
     }
 
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: cors });
+      return new Response(null, {
+        status: 204,
+        headers: cors
+      });
     }
 
     const url = new URL(request.url);
@@ -760,11 +950,19 @@ export default {
         url.pathname === "/api/health" &&
         request.method === "GET"
       ) {
+        const required = missingEnvironment(env, [
+          "SUPABASE_URL",
+          "SUPABASE_ANON_KEY",
+          "SUPABASE_SERVICE_ROLE_KEY"
+        ]);
+
         return json({
-          success: true,
+          success: required.length === 0,
           service: "HOSPIQ API",
-          status: "operational"
-        }, 200, cors);
+          status: required.length === 0
+            ? "configured"
+            : "configuration_required"
+        }, required.length === 0 ? 200 : 503, cors);
       }
 
       if (
@@ -804,7 +1002,9 @@ export default {
         const user = await authenticate(request, env);
 
         if (!user) {
-          return json({ error: "Authentication required." }, 401, cors);
+          return json({
+            error: "Authentication required. Please sign in with a verified email address."
+          }, 401, cors);
         }
 
         const workspaces = await getUserWorkspaces(user, env);
@@ -833,21 +1033,31 @@ export default {
         }, 200, cors);
       }
 
-      const paymentEnvironment = missingEnvironment(env, [
-        "SUPABASE_URL",
-        "SUPABASE_ANON_KEY",
-        "SUPABASE_SERVICE_ROLE_KEY"
-      ]);
-
-      if (
+      const isPaymentRoute =
         url.pathname.startsWith("/api/license-payment/") ||
-        url.pathname.startsWith("/api/admin/license-payments")
-      ) {
-        if (paymentEnvironment.length) {
+        url.pathname.startsWith("/api/admin/license-payments");
+
+      if (isPaymentRoute) {
+        const missing = missingEnvironment(env, [
+          "SUPABASE_URL",
+          "SUPABASE_ANON_KEY",
+          "SUPABASE_SERVICE_ROLE_KEY"
+        ]);
+
+        if (missing.length) {
           return json({
             error: "Licence payment service is not configured."
           }, 503, cors);
         }
+      }
+
+      if (
+        url.pathname.startsWith("/api/admin/license-payments") &&
+        !isSuperAdminConfigured(env)
+      ) {
+        return json({
+          error: "Super Admin access is not configured."
+        }, 503, cors);
       }
 
       if (
@@ -885,13 +1095,18 @@ export default {
         return await rejectLicensePayment(request, env, cors);
       }
 
-      return json({ error: "API endpoint not found." }, 404, cors);
+      return json({
+        error: "API endpoint not found."
+      }, 404, cors);
 
     } catch (error) {
-      console.error("HOSPIQ API error:", error);
+      console.error("HOSPIQ API error:", {
+        name: error?.name || "Error",
+        message: error?.message || "Unknown error"
+      });
 
       return json({
-        error: "An unexpected backend error occurred."
+        error: "An unexpected backend error occurred. Please try again."
       }, 500, cors);
     }
   }
