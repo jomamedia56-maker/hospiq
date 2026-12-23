@@ -1,0 +1,228 @@
+
+.login-page {
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 25px 16px;
+  background:
+    radial-gradient(circle at 10% 10%, #003bff20, transparent 35%),
+    radial-gradient(circle at 90% 90%, #ffd52417, transparent 35%),
+    #071426;
+  font-family: "DM Sans", sans-serif;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 455px;
+  padding: 43px 38px;
+  border-radius: 24px;
+  background: #ffffff;
+  color: #071426;
+  box-shadow: 0 30px 100px #00000045;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 40px;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: 2px;
+}
+
+.login-logo {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: #003bff;
+  color: #ffd524;
+  font-size: 26px;
+  box-shadow: 0 7px 20px #003bff35;
+}
+
+.login-eyebrow {
+  margin: 0 0 12px;
+  color: #003bff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 3px;
+}
+
+.login-card h1 {
+  margin: 0;
+  font-size: clamp(27px, 5vw, 34px);
+  line-height: 1.2;
+  letter-spacing: -1.2px;
+}
+
+.login-description {
+  margin: 13px 0 30px;
+  color: #718096;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.login-field {
+  display: block;
+  margin-bottom: 22px;
+}
+
+.login-field > span {
+  display: block;
+  margin-bottom: 9px;
+  color: #25354b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.login-input-wrap {
+  min-height: 53px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  border: 1px solid #e5eaf2;
+  border-radius: 11px;
+  background: #f9faff;
+  color: #8290a4;
+  transition: border-color 0.25s, box-shadow 0.25s;
+}
+
+.login-input-wrap:focus-within {
+  border-color: #003bff;
+  box-shadow: 0 0 0 3px #003bff12;
+}
+
+.login-input-wrap input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #071426;
+  font-size: 13px;
+}
+
+.login-input-wrap input::placeholder {
+  color: #a6b0bf;
+}
+
+.login-password-toggle {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border: 0;
+  background: transparent;
+  color: #8290a4;
+}
+
+.login-password-toggle:hover {
+  color: #003bff;
+}
+
+.login-submit {
+  width: 100%;
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 9px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(110deg, #003bff, #2458ff);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 10px 25px #003bff25;
+  transition: transform 0.25s, box-shadow 0.25s;
+}
+
+.login-submit:hover:not(:disabled) {
+  transform: translateY(-3px);
+  box-shadow: 0 15px 30px #003bff40;
+}
+
+.login-submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.login-spinner {
+  animation: login-spin 1s linear infinite;
+}
+
+@keyframes login-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.login-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px;
+  margin-bottom: 22px;
+  border-radius: 11px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.login-message.success {
+  background: #eafaf2;
+  color: #137a4c;
+}
+
+.login-message.error {
+  background: #fff0f0;
+  color: #bd3434;
+}
+
+.login-register {
+  margin: 27px 0;
+  color: #78869a;
+  text-align: center;
+  font-size: 12px;
+}
+
+.login-register a {
+  color: #003bff;
+  font-weight: 800;
+}
+
+.login-card footer {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid #edf0f5;
+  color: #8290a4;
+  text-align: center;
+  font-size: 10px;
+  line-height: 2;
+}
+
+.login-card footer strong {
+  color: #071426;
+}
+
+@media (max-width: 480px) {
+  .login-card {
+    padding: 35px 23px;
+    border-radius: 19px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-card *,
+  .login-card *::before,
+  .login-card *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
