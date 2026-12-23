@@ -1,6 +1,7 @@
 
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { useNavigate } from "react-router-dom";
 import {
   LayoutDashboard,
   BedDouble,
@@ -19,7 +20,10 @@ import {
   Clock3,
   Building2,
   Wallet,
-  Sparkles
+  Sparkles,
+  ShieldCheck,
+  AlertTriangle,
+  RefreshCw
 } from "lucide-react";
 
 import { useAuth } from "../context/AuthContext";
@@ -65,16 +69,39 @@ const stats = [
 ];
 
 export default function Dashboard() {
+  const navigate = useNavigate();
+
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activePage, setActivePage] = useState("Overview");
   const [showAccountMenu, setShowAccountMenu] = useState(false);
 
   const { user, signOut } = useAuth();
-  const { workspaceResponse, loading, error } = useWorkspace();
+
+  const {
+    workspaceResponse,
+    loading,
+    error,
+    refreshWorkspace
+  } = useWorkspace();
+
+  const workspaces = workspaceResponse?.workspaces || [];
+
+  const workspace =
+    workspaces.length === 1 ? workspaces[0] : null;
+
+  const hotel =
+    workspace?.hotel ||
+    workspaceResponse?.hotel ||
+    {};
+
+  const license =
+    workspace?.license ||
+    workspaceResponse?.license ||
+    {};
 
   const hotelName =
-    workspaceResponse?.hotel?.hotel_name ||
-    workspaceResponse?.hotel?.name ||
+    hotel.hotel_name ||
+    hotel.name ||
     "Your Hotel Workspace";
 
   const fullName =
@@ -82,12 +109,47 @@ export default function Dashboard() {
     user?.email?.split("@")[0] ||
     "Administrator";
 
+  const licenseStatus =
+    license.status ||
+    hotel.license_status ||
+    "unknown";
+
+  const trialDays = Number(
+    license.trial_days_remaining ??
+    hotel.trial_days_remaining ??
+    0
+  );
+
+  const licenseActive = licenseStatus === "active";
+
+  const trialActive =
+    licenseStatus === "trialing" &&
+    !license.trial_expired &&
+    !hotel.trial_expired;
+
+  const licenseExpired =
+    licenseStatus === "expired" ||
+    license.trial_expired === true ||
+    hotel.trial_expired === true;
+
+  const licenseLabel = licenseActive
+    ? "Licensed"
+    : licenseExpired
+      ? "Trial expired"
+      : trialActive
+        ? "Free trial"
+        : "Licence status unavailable";
+
   async function handleSignOut() {
     try {
       await signOut();
     } catch (err) {
       console.error("Sign out failed:", err);
     }
+  }
+
+  function openSubscription() {
+    navigate("/subscription");
   }
 
   return (
@@ -111,6 +173,7 @@ export default function Dashboard() {
       >
         <div className="dashboard-brand">
           <div className="dashboard-brand-icon">H</div>
+
           <div>
             <h2>HOSPIQ<span>.</span></h2>
             <p>HOTEL OPERATIONS</p>
@@ -159,11 +222,17 @@ export default function Dashboard() {
         </nav>
 
         <div className="dashboard-sidebar-bottom">
-          <div className="dashboard-upgrade-card">
+          <button
+            className="dashboard-upgrade-card"
+            onClick={openSubscription}
+          >
             <Sparkles size={19} />
-            <h4>Smarter Hospitality</h4>
-            <p>Every detail of your hotel, managed in one place.</p>
-          </div>
+            <h4>Manage Your Licence</h4>
+            <p>View your trial, activation status and licence details.</p>
+            <span className="dashboard-licence-link">
+              View licence <ArrowUpRight size={15} />
+            </span>
+          </button>
 
           <div className="dashboard-sidebar-credit">
             <p>Developed by</p>
@@ -228,6 +297,11 @@ export default function Dashboard() {
                     exit={{ opacity: 0, y: 8 }}
                   >
                     <p>{user?.email}</p>
+
+                    <button onClick={openSubscription}>
+                      <ShieldCheck size={17} />
+                      Manage Licence
+                    </button>
 
                     <button onClick={handleSignOut}>
                       <LogOut size={17} />
@@ -296,7 +370,75 @@ export default function Dashboard() {
           {error && (
             <div className="dashboard-error">
               Workspace information could not be loaded: {error}
+
+              <button onClick={refreshWorkspace}>
+                <RefreshCw size={15} />
+                Retry
+              </button>
             </div>
+          )}
+
+          {!loading && !error && workspaces.length > 1 && (
+            <div className="dashboard-error">
+              You have multiple hotel workspaces. Workspace selection
+              will be available in a future update.
+              <button onClick={openSubscription}>
+                View workspaces
+              </button>
+            </div>
+          )}
+
+          {!loading && !error && workspaces.length === 0 && (
+            <div className="dashboard-error">
+              Your hotel workspace has not been found yet.
+              Please refresh your workspace information.
+              <button onClick={refreshWorkspace}>
+                <RefreshCw size={15} />
+                Refresh
+              </button>
+            </div>
+          )}
+
+          {!loading && !error && workspaces.length === 1 && (
+            <motion.section
+              className="dashboard-license-banner"
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+            >
+              <div className="dashboard-license-icon">
+                {licenseActive ? (
+                  <ShieldCheck size={23} />
+                ) : licenseExpired ? (
+                  <AlertTriangle size={23} />
+                ) : (
+                  <Clock3 size={23} />
+                )}
+              </div>
+
+              <div className="dashboard-license-info">
+                <span>HOTEL LICENCE STATUS</span>
+
+                <h3>{licenseLabel}</h3>
+
+                <p>
+                  {licenseActive
+                    ? "Your hotel workspace licence is active."
+                    : licenseExpired
+                      ? "Your free trial has ended. Activate your licence to restore operational access."
+                      : trialActive
+                        ? `${trialDays} ${trialDays === 1 ? "day" : "days"} remaining in your free trial.`
+                        : "Your licence information is currently unavailable. Please check your workspace."}
+                </p>
+              </div>
+
+              <button
+                className="dashboard-license-button"
+                onClick={openSubscription}
+              >
+                {licenseActive ? "View Licence" : "Manage Licence"}
+                <ArrowUpRight size={16} />
+              </button>
+            </motion.section>
           )}
 
           <section className="dashboard-section-heading">
@@ -337,9 +479,7 @@ export default function Dashboard() {
 
                   <p>{stat.title}</p>
 
-                  <h2>
-                    {loading ? "..." : stat.value}
-                  </h2>
+                  <h2>{loading ? "..." : stat.value}</h2>
 
                   <span>{stat.detail}</span>
                 </motion.article>
@@ -362,7 +502,9 @@ export default function Dashboard() {
                 <div>
                   <CalendarDays size={30} />
                 </div>
+
                 <h4>Activity will appear here</h4>
+
                 <p>
                   Guest check-ins, bookings and payments
                   will appear once your workspace is connected.
@@ -432,6 +574,20 @@ export default function Dashboard() {
                 <span>
                   <strong>Record Payment</strong>
                   <small>Manage guest payments</small>
+                </span>
+                <ArrowUpRight size={17} />
+              </button>
+
+              <button
+                className="dashboard-quick-action"
+                onClick={openSubscription}
+              >
+                <span className="quick-action-icon blue">
+                  <ShieldCheck size={19} />
+                </span>
+                <span>
+                  <strong>Hotel Licence</strong>
+                  <small>Manage trial and activation</small>
                 </span>
                 <ArrowUpRight size={17} />
               </button>
