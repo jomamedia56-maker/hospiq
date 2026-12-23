@@ -5,6 +5,7 @@
 -- Developed by JOMA'S MEDIA
 -- =====================================================
 
+
 -- 1. FINANCIAL ACTION REQUESTS
 
 create table public.financial_action_requests (
@@ -58,6 +59,10 @@ create table public.financial_action_requests (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
 
+  -- Required for tenant-safe composite foreign keys.
+  constraint financial_requests_hotel_id_id_unique
+    unique (hotel_id, id),
+
   constraint financial_request_booking_same_hotel_fk
     foreign key (hotel_id, booking_id)
     references public.bookings(hotel_id, id)
@@ -104,13 +109,23 @@ create table public.financial_action_requests (
 -- 2. FINANCIAL REQUEST INDEXES
 
 create index financial_requests_hotel_status_idx
-on public.financial_action_requests (hotel_id, status, created_at desc);
+on public.financial_action_requests (
+  hotel_id,
+  status,
+  created_at desc
+);
 
 create index financial_requests_booking_idx
-on public.financial_action_requests (hotel_id, booking_id);
+on public.financial_action_requests (
+  hotel_id,
+  booking_id
+);
 
 create index financial_requests_requester_idx
-on public.financial_action_requests (requested_by, created_at desc);
+on public.financial_action_requests (
+  requested_by,
+  created_at desc
+);
 
 create unique index one_pending_financial_request_per_type_idx
 on public.financial_action_requests (
@@ -183,7 +198,11 @@ create table public.payment_events (
 -- 4. PAYMENT EVENT INDEXES
 
 create index payment_events_hotel_booking_idx
-on public.payment_events (hotel_id, booking_id, created_at desc);
+on public.payment_events (
+  hotel_id,
+  booking_id,
+  created_at desc
+);
 
 create index payment_events_payment_idx
 on public.payment_events (hotel_id, payment_id)
@@ -230,6 +249,7 @@ create table public.cash_reconciliations (
     ),
 
   staff_notes text,
+
   reviewer_id uuid
     references auth.users(id) on delete restrict,
 
@@ -290,17 +310,25 @@ create table public.cash_reconciliations (
 -- 6. CASH RECONCILIATION INDEXES
 
 create index cash_reconciliations_hotel_status_idx
-on public.cash_reconciliations (hotel_id, status, created_at desc);
+on public.cash_reconciliations (
+  hotel_id,
+  status,
+  created_at desc
+);
 
 create index cash_reconciliations_staff_idx
-on public.cash_reconciliations (hotel_id, staff_id, created_at desc);
+on public.cash_reconciliations (
+  hotel_id,
+  staff_id,
+  created_at desc
+);
 
 create unique index one_open_cash_shift_per_staff_idx
 on public.cash_reconciliations (hotel_id, staff_id)
 where status = 'open';
 
 
--- 7. UPDATED_AT TRIGGER
+-- 7. UPDATED_AT TRIGGERS
 
 drop trigger if exists financial_requests_updated_at
 on public.financial_action_requests;
@@ -365,6 +393,13 @@ execute function public.prevent_payment_record_modification();
 
 
 -- 10. FINANCIAL ACTION REQUEST STATE PROTECTION
+--
+-- Allowed transitions:
+-- pending -> approved
+-- pending -> rejected
+-- approved -> completed
+--
+-- Rejected and completed requests are terminal.
 
 create or replace function public.validate_financial_request_transition()
 returns trigger
@@ -372,46 +407,108 @@ language plpgsql
 set search_path = ''
 as $$
 begin
+
+  -- Original request details are immutable.
   if new.hotel_id is distinct from old.hotel_id
      or new.booking_id is distinct from old.booking_id
      or new.payment_id is distinct from old.payment_id
      or new.request_type is distinct from old.request_type
      or new.requested_amount is distinct from old.requested_amount
      or new.reason is distinct from old.reason
-     or new.requested_by is distinct from old.requested_by then
-    raise exception 'Original financial request details cannot be changed.';
+     or new.requested_by is distinct from old.requested_by
+     or new.created_at is distinct from old.created_at then
+
+    raise exception
+      'Original financial request details cannot be changed.';
   end if;
 
-  if new.status is distinct from old.status then
-    if old.status <> 'pending'
-       or new.status not in ('approved', 'rejected') then
-      raise exception 'Invalid financial request status transition.';
+
+  -- Pending request review.
+  if old.status = 'pending' then
+
+    if new.status = 'pending' then
+
+      if new.reviewed_by is distinct from old.reviewed_by
+         or new.reviewed_at is distinct from old.reviewed_at
+         or new.review_notes is distinct from old.review_notes
+         or new.completed_at is distinct from old.completed_at
+         or new.completion_reference is distinct from old.completion_reference then
+
+        raise exception
+          'Pending financial requests cannot have review or completion metadata.';
+      end if;
+
+    elsif new.status in ('approved', 'rejected') then
+
+      if new.reviewed_by is null
+         or new.reviewed_at is null then
+
+        raise exception
+          'A reviewer and review timestamp are required.';
+      end if;
+
+      if new.reviewed_by = old.requested_by then
+        raise exception
+          'A financial request cannot be reviewed by its requester.';
+      end if;
+
+      if new.completed_at is not null
+         or new.completion_reference is not null then
+
+        raise exception
+          'A request cannot be completed during the review step.';
+      end if;
+
+    else
+
+      raise exception
+        'Invalid financial request status transition.';
+
     end if;
 
-    if new.reviewed_by is null
-       or new.reviewed_at is null then
-      raise exception 'A reviewer and review timestamp are required.';
+
+  -- Approved requests can only become completed.
+  elsif old.status = 'approved' then
+
+    if new.status <> 'completed' then
+      raise exception
+        'Approved requests can only transition to completed.';
     end if;
 
-    if new.reviewed_by = old.requested_by then
-      raise exception 'A financial request cannot be approved or rejected by its requester.';
-    end if;
-  end if;
-
-  if old.status <> 'pending'
-     and (
-       new.reviewed_by is distinct from old.reviewed_by
+    if new.reviewed_by is distinct from old.reviewed_by
        or new.reviewed_at is distinct from old.reviewed_at
-       or new.review_notes is distinct from old.review_notes
-       or new.completed_at is distinct from old.completed_at
-       or new.completion_reference is distinct from old.completion_reference
-     ) then
-    raise exception 'Reviewed financial requests cannot be altered.';
+       or new.review_notes is distinct from old.review_notes then
+
+      raise exception
+        'Review information cannot be changed during completion.';
+    end if;
+
+    if new.completed_at is null
+       or new.completion_reference is null
+       or char_length(trim(new.completion_reference)) = 0 then
+
+      raise exception
+        'Completion timestamp and reference are required.';
+    end if;
+
+
+  -- Rejected and completed requests are terminal.
+  elsif old.status in ('rejected', 'completed') then
+
+    raise exception
+      'Rejected or completed financial requests cannot be modified.';
+
+  else
+
+    raise exception
+      'Unknown financial request state.';
+
   end if;
 
   return new;
 end;
 $$;
+
 
 drop trigger if exists financial_request_transition_guard
 on public.financial_action_requests;
@@ -544,4 +641,5 @@ to authenticated;
 
 -- =====================================================
 -- END OF MIGRATION 005
+-- DEVELOPED BY JOMA'S MEDIA
 -- =====================================================
