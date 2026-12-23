@@ -7,6 +7,7 @@ import Login from "./pages/Login";
 import AuthCallback from "./pages/AuthCallback";
 
 import { AuthProvider } from "./context/AuthContext";
+import { WorkspaceProvider } from "./context/WorkspaceContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 import "./App.css";
@@ -169,32 +170,38 @@ function Home() {
 
 function DashboardPlaceholder() {
   return (
-    <div style={{
-      minHeight: "100vh",
-      display: "grid",
-      placeItems: "center",
-      padding: 24,
-      textAlign: "center",
-      background: "#f5f7fb"
-    }}>
+    <div
+      style={{
+        minHeight: "100vh",
+        display: "grid",
+        placeItems: "center",
+        padding: 24,
+        textAlign: "center",
+        background: "#f5f7fb"
+      }}
+    >
       <div>
         <h1 style={{ color: "#003bff" }}>HOSPIQ</h1>
-        <h2>Dashboard Coming Next</h2>
-        <p>Your secure hotel workspace will appear here.</p>
+        <h2>Hotel Workspace</h2>
+        <p>Your hotel dashboard will appear here.</p>
       </div>
     </div>
   );
 }
 
-export default function App() {
+function ApplicationRoutes() {
   return (
-    <AuthProvider>
+    <WorkspaceProvider>
       <Routes>
         <Route path="/" element={<Home />} />
 
         <Route path="/register" element={<Register />} />
         <Route path="/login" element={<Login />} />
-        <Route path="/auth/callback" element={<AuthCallback />} />
+
+        <Route
+          path="/auth/callback"
+          element={<AuthCallback />}
+        />
 
         <Route element={<ProtectedRoute />}>
           <Route
@@ -203,8 +210,19 @@ export default function App() {
           />
         </Route>
 
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route
+          path="*"
+          element={<Navigate to="/" replace />}
+        />
       </Routes>
+    </WorkspaceProvider>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <ApplicationRoutes />
     </AuthProvider>
   );
 }
