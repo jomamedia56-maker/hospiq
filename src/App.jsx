@@ -1,5 +1,15 @@
 
-import { Routes, Route, Navigate } from "react-router-dom";
+import {
+  Routes,
+  Route,
+  Navigate
+} from "react-router-dom";
+
+import {
+  useEffect,
+  useState
+} from "react";
+
 import { motion } from "framer-motion";
 
 import Register from "./pages/Register";
@@ -8,9 +18,15 @@ import AuthCallback from "./pages/AuthCallback";
 import Dashboard from "./pages/Dashboard";
 import Subscription from "./pages/Subscription";
 
-import { AuthProvider } from "./context/AuthContext";
+import AdminLogin from "./pages/AdminLogin";
+import AdminPayments from "./pages/AdminPayments";
+
+import { AuthProvider, useAuth } from "./context/AuthContext";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
+
 import ProtectedRoute from "./components/ProtectedRoute";
+
+import { apiRequest } from "./lib/api";
 
 import "./App.css";
 
@@ -170,39 +186,134 @@ function Home() {
   );
 }
 
+/* SUPER ADMIN ROUTE SECURITY */
+
+function SuperAdminRoute({ children }) {
+  const { user, loading: authLoading } = useAuth();
+
+  const [checking, setChecking] = useState(true);
+  const [authorized, setAuthorized] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function verifyAccess() {
+      if (authLoading) return;
+
+      if (!user) {
+        setAuthorized(false);
+        setChecking(false);
+        return;
+      }
+
+      setChecking(true);
+
+      try {
+        await apiRequest("/api/admin/license-payments");
+
+        if (!cancelled) {
+          setAuthorized(true);
+        }
+      } catch {
+        if (!cancelled) {
+          setAuthorized(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setChecking(false);
+        }
+      }
+    }
+
+    verifyAccess();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
+
+  if (authLoading || checking) {
+    return (
+      <div className="auth-loading-screen">
+        <div className="auth-loading-content">
+          <div className="auth-loading-spinner" />
+          <p>VERIFYING ADMIN ACCESS...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user || !authorized) {
+    return <Navigate to="/admin/login" replace />;
+  }
+
+  return children;
+}
+
+/* HOTEL WORKSPACE ROUTES */
+
+function HotelApplicationRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<Home />} />
+
+      <Route path="/register" element={<Register />} />
+
+      <Route path="/login" element={<Login />} />
+
+      <Route
+        path="/auth/callback"
+        element={<AuthCallback />}
+      />
+
+      <Route element={<ProtectedRoute />}>
+        <Route
+          path="/dashboard"
+          element={<Dashboard />}
+        />
+
+        <Route
+          path="/subscription"
+          element={<Subscription />}
+        />
+      </Route>
+
+      <Route
+        path="*"
+        element={<Navigate to="/" replace />}
+      />
+    </Routes>
+  );
+}
+
+/* APPLICATION ROUTES */
+
 function ApplicationRoutes() {
   return (
-    <WorkspaceProvider>
-      <Routes>
-        <Route path="/" element={<Home />} />
+    <Routes>
+      <Route
+        path="/admin/login"
+        element={<AdminLogin />}
+      />
 
-        <Route path="/register" element={<Register />} />
+      <Route
+        path="/admin/payments"
+        element={
+          <SuperAdminRoute>
+            <AdminPayments />
+          </SuperAdminRoute>
+        }
+      />
 
-        <Route path="/login" element={<Login />} />
-
-        <Route
-          path="/auth/callback"
-          element={<AuthCallback />}
-        />
-
-        <Route element={<ProtectedRoute />}>
-          <Route
-            path="/dashboard"
-            element={<Dashboard />}
-          />
-
-          <Route
-            path="/subscription"
-            element={<Subscription />}
-          />
-        </Route>
-
-        <Route
-          path="*"
-          element={<Navigate to="/" replace />}
-        />
-      </Routes>
-    </WorkspaceProvider>
+      <Route
+        path="/*"
+        element={
+          <WorkspaceProvider>
+            <HotelApplicationRoutes />
+          </WorkspaceProvider>
+        }
+      />
+    </Routes>
   );
 }
 
