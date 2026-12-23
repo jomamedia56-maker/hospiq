@@ -6,6 +6,9 @@ import Register from "./pages/Register";
 import Login from "./pages/Login";
 import AuthCallback from "./pages/AuthCallback";
 
+import { AuthProvider } from "./context/AuthContext";
+import ProtectedRoute from "./components/ProtectedRoute";
+
 import "./App.css";
 
 const messages = [
@@ -115,17 +118,23 @@ function Home() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 1.1 }}
         >
-          <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.96 }}>
-            <a href="/register" className="hospiq-home-button primary">
-              Register Your Hotel
-            </a>
-          </motion.div>
+          <motion.a
+            href="/register"
+            className="hospiq-home-button primary"
+            whileHover={{ scale: 1.05, y: -3 }}
+            whileTap={{ scale: 0.96 }}
+          >
+            Register Your Hotel
+          </motion.a>
 
-          <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.96 }}>
-            <a href="/login" className="hospiq-home-button secondary">
-              Sign In
-            </a>
-          </motion.div>
+          <motion.a
+            href="/login"
+            className="hospiq-home-button secondary"
+            whileHover={{ scale: 1.05, y: -3 }}
+            whileTap={{ scale: 0.96 }}
+          >
+            Sign In
+          </motion.a>
         </motion.div>
 
         <motion.div
@@ -137,6 +146,7 @@ function Home() {
           <p>
             Developed by <strong>JOMA'S MEDIA</strong>
           </p>
+
           <p>
             Powered by <strong>JOMA'S MEDIA</strong>
           </p>
@@ -157,18 +167,44 @@ function Home() {
   );
 }
 
+function DashboardPlaceholder() {
+  return (
+    <div style={{
+      minHeight: "100vh",
+      display: "grid",
+      placeItems: "center",
+      padding: 24,
+      textAlign: "center",
+      background: "#f5f7fb"
+    }}>
+      <div>
+        <h1 style={{ color: "#003bff" }}>HOSPIQ</h1>
+        <h2>Dashboard Coming Next</h2>
+        <p>Your secure hotel workspace will appear here.</p>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   return (
-    <Routes>
-      <Route path="/" element={<Home />} />
+    <AuthProvider>
+      <Routes>
+        <Route path="/" element={<Home />} />
 
-      <Route path="/register" element={<Register />} />
+        <Route path="/register" element={<Register />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/auth/callback" element={<AuthCallback />} />
 
-      <Route path="/login" element={<Login />} />
+        <Route element={<ProtectedRoute />}>
+          <Route
+            path="/dashboard"
+            element={<DashboardPlaceholder />}
+          />
+        </Route>
 
-      <Route path="/auth/callback" element={<AuthCallback />} />
-
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </AuthProvider>
   );
 }
