@@ -1,16 +1,106 @@
 
 -- =====================================================
--- HOSPIQ FINANCIAL TRANSACTIONS AND APPROVAL RPC
+-- HOSPIQ FINANCIAL TRANSACTIONS RPC
 -- Migration: 009
 -- Developed by JOMA'S MEDIA
 -- =====================================================
 
+-- IMPORTANT:
+-- Run after migrations 001 through 008.
+-- All financial writes must use these RPC functions.
+-- Never grant direct financial table writes to clients.
 
--- 1. CONTROLLED PAYMENT RECORD MODIFICATION
---
--- Payments remain immutable to ordinary database users.
--- The authorized verification RPC may update verification
--- metadata through a transaction-local permission flag.
+
+-- =====================================================
+-- 1. RESTORE STRICT FINANCIAL REQUEST PROTECTION
+-- =====================================================
+
+create or replace function public.validate_financial_request_transition()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.hotel_id is distinct from old.hotel_id
+     or new.booking_id is distinct from old.booking_id
+     or new.payment_id is distinct from old.payment_id
+     or new.request_type is distinct from old.request_type
+     or new.requested_amount is distinct from old.requested_amount
+     or new.reason is distinct from old.reason
+     or new.requested_by is distinct from old.requested_by
+     or new.created_at is distinct from old.created_at then
+    raise exception 'Original financial request details cannot be changed.';
+  end if;
+
+  if old.status = 'pending' then
+    if new.status = 'pending' then
+      if new.reviewed_by is distinct from old.reviewed_by
+         or new.reviewed_at is distinct from old.reviewed_at
+         or new.review_notes is distinct from old.review_notes
+         or new.completed_at is distinct from old.completed_at
+         or new.completion_reference is distinct from old.completion_reference then
+        raise exception 'Pending requests cannot contain review or completion metadata.';
+      end if;
+
+    elsif new.status in ('approved', 'rejected') then
+      if new.reviewed_by is null
+         or new.reviewed_at is null then
+        raise exception 'Reviewer and review timestamp are required.';
+      end if;
+
+      if new.reviewed_by = old.requested_by then
+        raise exception 'A requester cannot review their own financial request.';
+      end if;
+
+      if new.completed_at is not null
+         or new.completion_reference is not null then
+        raise exception 'A request cannot be completed during review.';
+      end if;
+
+    else
+      raise exception 'Invalid financial request transition.';
+    end if;
+
+  elsif old.status = 'approved' then
+    if new.status <> 'completed' then
+      raise exception 'Approved requests can only become completed.';
+    end if;
+
+    if new.reviewed_by is distinct from old.reviewed_by
+       or new.reviewed_at is distinct from old.reviewed_at
+       or new.review_notes is distinct from old.review_notes then
+      raise exception 'Approval details cannot be changed during completion.';
+    end if;
+
+    if new.completed_at is null
+       or new.completion_reference is null
+       or char_length(trim(new.completion_reference)) = 0 then
+      raise exception 'Completion timestamp and reference are required.';
+    end if;
+
+  elsif old.status in ('rejected', 'completed') then
+    raise exception 'Rejected or completed financial requests are immutable.';
+
+  else
+    raise exception 'Unknown financial request state.';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists financial_request_transition_guard
+on public.financial_action_requests;
+
+create trigger financial_request_transition_guard
+before update on public.financial_action_requests
+for each row
+execute function public.validate_financial_request_transition();
+
+
+-- =====================================================
+-- 2. CONTROLLED PAYMENT RECORD MODIFICATION
+-- =====================================================
 
 create or replace function public.prevent_payment_record_modification()
 returns trigger
@@ -18,43 +108,110 @@ language plpgsql
 set search_path = ''
 as $$
 begin
-
-  if tg_op = 'UPDATE'
-     and current_setting(
-       'app.hospiq_payment_rpc',
-       true
-     ) = 'on' then
-
-    if new.id is distinct from old.id
-       or new.hotel_id is distinct from old.hotel_id
-       or new.booking_id is distinct from old.booking_id
-       or new.transaction_reference is distinct from old.transaction_reference
-       or new.amount is distinct from old.amount
-       or new.payment_method is distinct from old.payment_method
-       or new.payment_status is distinct from old.payment_status
-       or new.recorded_by is distinct from old.recorded_by
-       or new.payment_notes is distinct from old.payment_notes
-       or new.created_at is distinct from old.created_at then
-      raise exception 'Payment transaction details cannot be changed.';
-    end if;
-
-    if old.verification_status not in ('pending', 'unverified')
-       or new.verification_status <> 'verified'
-       or new.verified_by is null
-       or new.verified_at is null then
-      raise exception 'Invalid payment verification update.';
-    end if;
-
-    return new;
+  if current_setting('app.hospiq_payment_rpc', true) is distinct from 'on' then
+    raise exception 'Payments can only be modified through an authorized financial RPC.';
   end if;
 
-  raise exception
-    'Payment records cannot be directly modified or deleted. Use an authorized financial operation.';
+  if tg_op = 'DELETE' then
+    raise exception 'Payment records cannot be deleted.';
+  end if;
+
+  if new.id is distinct from old.id
+     or new.hotel_id is distinct from old.hotel_id
+     or new.booking_id is distinct from old.booking_id
+     or new.transaction_reference is distinct from old.transaction_reference
+     or new.amount is distinct from old.amount
+     or new.payment_method is distinct from old.payment_method
+     or new.payment_status is distinct from old.payment_status
+     or new.recorded_by is distinct from old.recorded_by
+     or new.payment_notes is distinct from old.payment_notes
+     or new.created_at is distinct from old.created_at then
+    raise exception 'Original payment details are immutable.';
+  end if;
+
+  if old.verification_status not in ('pending', 'unverified')
+     or new.verification_status <> 'verified' then
+    raise exception 'Only pending or unverified payments can be verified.';
+  end if;
+
+  if new.verified_by is null
+     or new.verified_at is null then
+    raise exception 'Payment verification metadata is required.';
+  end if;
+
+  if new.verified_by = old.recorded_by then
+    raise exception 'The payment recorder cannot verify their own payment.';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists prevent_payment_modification
+on public.payments;
+
+create trigger prevent_payment_modification
+before update or delete on public.payments
+for each row
+execute function public.prevent_payment_record_modification();
+
+
+-- =====================================================
+-- 3. HELPER: CALCULATE OUTSTANDING BOOKING BALANCE
+-- =====================================================
+
+create or replace function public.get_hotel_booking_balance(
+  p_hotel_id uuid,
+  p_booking_id uuid
+)
+returns numeric
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_total numeric(14,2);
+  v_discount numeric(14,2);
+  v_paid numeric(14,2);
+  v_adjustments numeric(14,2);
+begin
+  select b.total_amount, b.discount_amount
+  into v_total, v_discount
+  from public.bookings b
+  where b.hotel_id = p_hotel_id
+    and b.id = p_booking_id;
+
+  if not found then
+    raise exception 'Booking not found.';
+  end if;
+
+  select coalesce(sum(p.amount), 0)
+  into v_paid
+  from public.payments p
+  where p.hotel_id = p_hotel_id
+    and p.booking_id = p_booking_id
+    and p.verification_status in ('verified', 'not_required')
+    and p.payment_status <> 'reversed';
+
+  select coalesce(sum(e.amount), 0)
+  into v_adjustments
+  from public.payment_events e
+  where e.hotel_id = p_hotel_id
+    and e.booking_id = p_booking_id
+    and e.event_type in ('refund', 'reversal');
+
+  return greatest(
+    0,
+    round(v_total - v_discount - v_paid + v_adjustments, 2)
+  );
 end;
 $$;
 
 
--- 2. RECORD A HOTEL PAYMENT
+-- =====================================================
+-- 4. RECORD PAYMENT
+-- =====================================================
 
 create or replace function public.record_hotel_payment(
   p_hotel_id uuid,
@@ -71,9 +228,10 @@ set search_path = ''
 as $$
 declare
   v_payment_id uuid;
+  v_booking_status text;
   v_verification_status text;
+  v_reference text;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
   end if;
@@ -89,21 +247,20 @@ begin
     raise exception 'This hotel does not currently have operational access.';
   end if;
 
-  if p_transaction_reference is null
-     or char_length(trim(p_transaction_reference)) not between 1 and 100 then
+  v_reference := nullif(trim(p_transaction_reference), '');
+
+  if v_reference is null
+     or char_length(v_reference) > 150 then
     raise exception 'A valid transaction reference is required.';
   end if;
 
-  if p_amount is null or p_amount <= 0 then
-    raise exception 'Payment amount must be greater than zero.';
+  if p_amount is null
+     or p_amount <= 0
+     or p_amount > 9999999999.99 then
+    raise exception 'Invalid payment amount.';
   end if;
 
-  if p_payment_method not in (
-    'cash',
-    'bank_transfer',
-    'pos',
-    'online'
-  ) then
+  if p_payment_method not in ('cash', 'bank_transfer', 'pos', 'online') then
     raise exception 'Invalid payment method.';
   end if;
 
@@ -112,26 +269,26 @@ begin
     raise exception 'Payment notes are too long.';
   end if;
 
-  if not exists (
-    select 1
-    from public.bookings b
-    where b.id = p_booking_id
-      and b.hotel_id = p_hotel_id
-      and b.status in ('reserved', 'checked_in')
-  ) then
-    raise exception 'An active booking in this hotel is required.';
+  select b.status
+  into v_booking_status
+  from public.bookings b
+  where b.id = p_booking_id
+    and b.hotel_id = p_hotel_id
+  for update;
+
+  if not found then
+    raise exception 'Booking not found.';
   end if;
 
-  -- Cash and POS payments do not require external
-  -- transfer verification in this workflow.
-  -- Bank transfers and online payments remain pending.
+  if v_booking_status not in ('reserved', 'checked_in') then
+    raise exception 'Payments can only be recorded for active bookings.';
+  end if;
 
-  v_verification_status :=
-    case
-      when p_payment_method in ('cash', 'pos')
-        then 'not_required'
-      else 'pending'
-    end;
+  if p_payment_method in ('cash', 'pos') then
+    v_verification_status := 'not_required';
+  else
+    v_verification_status := 'pending';
+  end if;
 
   insert into public.payments (
     hotel_id,
@@ -147,7 +304,7 @@ begin
   values (
     p_hotel_id,
     p_booking_id,
-    trim(p_transaction_reference),
+    v_reference,
     round(p_amount, 2),
     p_payment_method,
     v_verification_status,
@@ -173,7 +330,7 @@ begin
     v_payment_id,
     'payment_recorded',
     round(p_amount, 2),
-    trim(p_transaction_reference),
+    v_reference,
     jsonb_build_object(
       'payment_method', p_payment_method,
       'verification_status', v_verification_status
@@ -186,11 +343,9 @@ end;
 $$;
 
 
--- 3. VERIFY A RECORDED PAYMENT
---
--- Only hotel owners and managers can verify payments.
--- This does not replace external payment-provider
--- verification or proof of actual bank credit.
+-- =====================================================
+-- 5. VERIFY PAYMENT
+-- =====================================================
 
 create or replace function public.verify_hotel_payment(
   p_hotel_id uuid,
@@ -203,12 +358,9 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_booking_id uuid;
-  v_amount numeric(12,2);
+  v_payment public.payments%rowtype;
   v_reference text;
-  v_status text;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
   end if;
@@ -217,23 +369,21 @@ begin
     p_hotel_id,
     array['owner', 'manager']::text[]
   ) then
-    raise exception 'Only hotel owners and managers can verify payments.';
+    raise exception 'Only owners and managers can verify hotel payments.';
   end if;
 
   if not public.can_operate_hotel(p_hotel_id) then
     raise exception 'This hotel does not currently have operational access.';
   end if;
 
-  select
-    p.booking_id,
-    p.amount,
-    p.transaction_reference,
-    p.verification_status
-  into
-    v_booking_id,
-    v_amount,
-    v_reference,
-    v_status
+  v_reference := nullif(trim(p_verification_reference), '');
+
+  if v_reference is not null and char_length(v_reference) > 150 then
+    raise exception 'Verification reference is too long.';
+  end if;
+
+  select *
+  into v_payment
   from public.payments p
   where p.id = p_payment_id
     and p.hotel_id = p_hotel_id
@@ -243,20 +393,15 @@ begin
     raise exception 'Payment not found.';
   end if;
 
-  if v_status not in ('pending', 'unverified') then
-    raise exception 'This payment cannot be verified.';
+  if v_payment.verification_status not in ('pending', 'unverified') then
+    raise exception 'This payment is not awaiting verification.';
   end if;
 
-  if p_verification_reference is not null
-     and char_length(trim(p_verification_reference)) > 150 then
-    raise exception 'Verification reference is too long.';
+  if v_payment.recorded_by = auth.uid() then
+    raise exception 'You cannot verify a payment you recorded.';
   end if;
 
-  perform pg_catalog.set_config(
-    'app.hospiq_payment_rpc',
-    'on',
-    true
-  );
+  perform set_config('app.hospiq_payment_rpc', 'on', true);
 
   update public.payments
   set
@@ -266,11 +411,7 @@ begin
   where id = p_payment_id
     and hotel_id = p_hotel_id;
 
-  perform pg_catalog.set_config(
-    'app.hospiq_payment_rpc',
-    'off',
-    true
-  );
+  perform set_config('app.hospiq_payment_rpc', 'off', true);
 
   insert into public.payment_events (
     hotel_id,
@@ -284,16 +425,13 @@ begin
   )
   values (
     p_hotel_id,
-    v_booking_id,
+    v_payment.booking_id,
     p_payment_id,
     'payment_verified',
-    v_amount,
-    coalesce(
-      nullif(trim(p_verification_reference), ''),
-      v_reference
-    ),
+    v_payment.amount,
+    v_reference,
     jsonb_build_object(
-      'verified_by', auth.uid()
+      'verification_method', 'authorized_hotel_user'
     ),
     auth.uid()
   );
@@ -303,7 +441,9 @@ end;
 $$;
 
 
--- 4. REQUEST A FINANCIAL ACTION
+-- =====================================================
+-- 6. REQUEST FINANCIAL ACTION
+-- =====================================================
 
 create or replace function public.request_financial_action(
   p_hotel_id uuid,
@@ -320,8 +460,11 @@ set search_path = ''
 as $$
 declare
   v_request_id uuid;
+  v_booking_status text;
+  v_payment public.payments%rowtype;
+  v_balance numeric(14,2);
+  v_payment_remaining numeric(14,2);
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
   end if;
@@ -348,38 +491,104 @@ begin
   end if;
 
   if p_requested_amount is null
-     or p_requested_amount <= 0 then
-    raise exception 'Requested amount must be greater than zero.';
+     or p_requested_amount <= 0
+     or p_requested_amount > 9999999999.99 then
+    raise exception 'Invalid requested amount.';
   end if;
 
   if p_reason is null
      or char_length(trim(p_reason)) not between 5 and 1000 then
-    raise exception 'A valid reason is required.';
+    raise exception 'A reason between 5 and 1000 characters is required.';
   end if;
 
-  if not exists (
-    select 1
-    from public.bookings b
-    where b.id = p_booking_id
-      and b.hotel_id = p_hotel_id
-  ) then
+  select b.status
+  into v_booking_status
+  from public.bookings b
+  where b.id = p_booking_id
+    and b.hotel_id = p_hotel_id
+  for update;
+
+  if not found then
     raise exception 'Booking not found.';
   end if;
 
-  if p_request_type in ('refund', 'reversal')
-     and p_payment_id is null then
-    raise exception 'A payment must be specified for refunds and reversals.';
+  if p_request_type in ('refund', 'reversal', 'payment_correction') then
+    if p_payment_id is null then
+      raise exception 'A payment must be selected for this request.';
+    end if;
+
+    select *
+    into v_payment
+    from public.payments p
+    where p.id = p_payment_id
+      and p.hotel_id = p_hotel_id
+      and p.booking_id = p_booking_id
+    for update;
+
+    if not found then
+      raise exception 'Payment not found for this booking.';
+    end if;
+
+    if p_request_type in ('refund', 'reversal') then
+      if v_payment.payment_status <> 'recorded'
+         or v_payment.verification_status not in ('verified', 'not_required') then
+        raise exception 'Only verified or not-required recorded payments can be refunded or reversed.';
+      end if;
+
+      select greatest(
+        0,
+        v_payment.amount - coalesce(sum(e.amount), 0)
+      )
+      into v_payment_remaining
+      from public.payment_events e
+      where e.hotel_id = p_hotel_id
+        and e.payment_id = p_payment_id
+        and e.event_type in ('refund', 'reversal');
+
+      if p_requested_amount > v_payment_remaining then
+        raise exception 'Requested amount exceeds the remaining refundable payment balance.';
+      end if;
+    end if;
+
+  else
+    if p_payment_id is not null then
+      raise exception 'This request type must not reference an individual payment.';
+    end if;
   end if;
 
-  if p_payment_id is not null
-     and not exists (
-       select 1
-       from public.payments p
-       where p.id = p_payment_id
-         and p.hotel_id = p_hotel_id
-         and p.booking_id = p_booking_id
-     ) then
-    raise exception 'Payment does not belong to this booking.';
+  if p_request_type = 'discount' then
+    if v_booking_status not in ('reserved', 'checked_in') then
+      raise exception 'Discounts can only be requested for active bookings.';
+    end if;
+
+    select b.total_amount - b.discount_amount
+    into v_balance
+    from public.bookings b
+    where b.id = p_booking_id
+      and b.hotel_id = p_hotel_id;
+
+    if p_requested_amount > v_balance then
+      raise exception 'Requested discount exceeds the remaining booking amount.';
+    end if;
+  end if;
+
+  if p_request_type = 'unpaid_checkout' then
+    if v_booking_status <> 'checked_in' then
+      raise exception 'Unpaid checkout can only be requested for checked-in bookings.';
+    end if;
+
+    v_balance := public.get_hotel_booking_balance(
+      p_hotel_id,
+      p_booking_id
+    );
+
+    if v_balance <= 0 then
+      raise exception 'This booking has no outstanding balance.';
+    end if;
+
+    if round(p_requested_amount, 2) <> round(v_balance, 2) then
+      raise exception 'The request amount must equal the current outstanding balance.';
+    end if;
   end if;
 
   insert into public.financial_action_requests (
@@ -407,10 +616,9 @@ end;
 $$;
 
 
--- 5. APPROVE OR REJECT A FINANCIAL REQUEST
---
--- Only owners and managers can review requests.
--- The requester cannot approve their own request.
+-- =====================================================
+-- 7. REVIEW FINANCIAL ACTION
+-- =====================================================
 
 create or replace function public.review_financial_action(
   p_hotel_id uuid,
@@ -424,10 +632,8 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_requester uuid;
-  v_status text;
+  v_request public.financial_action_requests%rowtype;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
   end if;
@@ -436,7 +642,7 @@ begin
     p_hotel_id,
     array['owner', 'manager']::text[]
   ) then
-    raise exception 'Only hotel owners and managers can review financial requests.';
+    raise exception 'Only owners and managers can review financial requests.';
   end if;
 
   if not public.can_operate_hotel(p_hotel_id) then
@@ -452,22 +658,22 @@ begin
     raise exception 'Review notes are too long.';
   end if;
 
-  select requested_by, status
-  into v_requester, v_status
-  from public.financial_action_requests
-  where id = p_request_id
-    and hotel_id = p_hotel_id
+  select *
+  into v_request
+  from public.financial_action_requests r
+  where r.id = p_request_id
+    and r.hotel_id = p_hotel_id
   for update;
 
   if not found then
     raise exception 'Financial request not found.';
   end if;
 
-  if v_status <> 'pending' then
-    raise exception 'Only pending requests can be reviewed.';
+  if v_request.status <> 'pending' then
+    raise exception 'Only pending financial requests can be reviewed.';
   end if;
 
-  if v_requester = auth.uid() then
+  if v_request.requested_by = auth.uid() then
     raise exception 'You cannot review your own financial request.';
   end if;
 
@@ -485,13 +691,9 @@ end;
 $$;
 
 
--- 6. COMPLETE AN APPROVED FINANCIAL ACTION
---
--- Refunds and reversals are recorded as immutable
--- financial events. No payment record is deleted.
---
--- The supplied completion reference must identify
--- the real-world execution evidence.
+-- =====================================================
+-- 8. COMPLETE APPROVED FINANCIAL ACTION
+-- =====================================================
 
 create or replace function public.complete_financial_action(
   p_hotel_id uuid,
@@ -505,13 +707,15 @@ set search_path = ''
 as $$
 declare
   v_request public.financial_action_requests%rowtype;
-  v_payment_amount numeric(12,2);
-  v_payment_status text;
-  v_verification_status text;
-  v_already_refunded numeric(14,2);
+  v_payment public.payments%rowtype;
+  v_booking public.bookings%rowtype;
+  v_room_status text;
+  v_balance numeric(14,2);
+  v_payment_remaining numeric(14,2);
   v_event_type text;
+  v_completion_reference text;
+  v_checkout_time timestamptz;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
   end if;
@@ -520,23 +724,25 @@ begin
     p_hotel_id,
     array['owner', 'manager']::text[]
   ) then
-    raise exception 'Only hotel owners and managers can complete financial actions.';
+    raise exception 'Only owners and managers can complete financial actions.';
   end if;
 
   if not public.can_operate_hotel(p_hotel_id) then
     raise exception 'This hotel does not currently have operational access.';
   end if;
 
-  if p_completion_reference is null
-     or char_length(trim(p_completion_reference)) not between 1 and 150 then
+  v_completion_reference := nullif(trim(p_completion_reference), '');
+
+  if v_completion_reference is null
+     or char_length(v_completion_reference) > 150 then
     raise exception 'A valid completion reference is required.';
   end if;
 
   select *
   into v_request
-  from public.financial_action_requests
-  where id = p_request_id
-    and hotel_id = p_hotel_id
+  from public.financial_action_requests r
+  where r.id = p_request_id
+    and r.hotel_id = p_hotel_id
   for update;
 
   if not found then
@@ -547,84 +753,253 @@ begin
     raise exception 'Only approved financial requests can be completed.';
   end if;
 
-  if v_request.request_type in ('refund', 'reversal') then
+  select *
+  into v_booking
+  from public.bookings b
+  where b.id = v_request.booking_id
+    and b.hotel_id = p_hotel_id
+  for update;
 
-    select
-      amount,
-      payment_status,
-      verification_status
-    into
-      v_payment_amount,
-      v_payment_status,
-      v_verification_status
-    from public.payments
-    where id = v_request.payment_id
-      and hotel_id = p_hotel_id
-      and booking_id = v_request.booking_id
+  if not found then
+    raise exception 'Booking not found.';
+  end if;
+
+  if v_request.request_type in ('refund', 'reversal') then
+    select *
+    into v_payment
+    from public.payments p
+    where p.id = v_request.payment_id
+      and p.hotel_id = p_hotel_id
+      and p.booking_id = v_request.booking_id
     for update;
 
     if not found then
-      raise exception 'Original payment not found.';
+      raise exception 'Payment not found.';
     end if;
 
-    if v_payment_status <> 'recorded'
-       or v_verification_status not in ('verified', 'not_required') then
-      raise exception 'Only valid, recorded payments can be refunded or reversed.';
+    if v_payment.payment_status <> 'recorded'
+       or v_payment.verification_status not in ('verified', 'not_required') then
+      raise exception 'This payment is no longer eligible for refund or reversal.';
     end if;
 
-    select coalesce(sum(amount), 0)
-    into v_already_refunded
-    from public.payment_events
-    where payment_id = v_request.payment_id
-      and event_type in ('refund', 'reversal');
+    select greatest(
+      0,
+      v_payment.amount - coalesce(sum(e.amount), 0)
+    )
+    into v_payment_remaining
+    from public.payment_events e
+    where e.hotel_id = p_hotel_id
+      and e.payment_id = v_payment.id
+      and e.event_type in ('refund', 'reversal');
 
-    if v_request.requested_amount >
-       v_payment_amount - v_already_refunded then
-      raise exception 'Requested amount exceeds the remaining refundable balance.';
+    if v_request.requested_amount > v_payment_remaining then
+      raise exception 'The remaining refundable payment balance is insufficient.';
     end if;
 
+    if v_request.request_type = 'refund' then
+      v_event_type := 'refund';
+    else
+      v_event_type := 'reversal';
+    end if;
+
+    insert into public.payment_events (
+      hotel_id,
+      booking_id,
+      payment_id,
+      financial_action_request_id,
+      event_type,
+      amount,
+      reference,
+      details,
+      created_by
+    )
+    values (
+      p_hotel_id,
+      v_request.booking_id,
+      v_payment.id,
+      v_request.id,
+      v_event_type,
+      v_request.requested_amount,
+      v_completion_reference,
+      jsonb_build_object(
+        'request_type', v_request.request_type,
+        'reason', v_request.reason
+      ),
+      auth.uid()
+    );
+
+    -- A payment becomes reversed only when its entire
+    -- original amount has been reversed, not refunded.
+    if v_request.request_type = 'reversal'
+       and round(v_request.requested_amount, 2) = round(v_payment_remaining, 2)
+       and round(
+         coalesce((
+           select sum(e.amount)
+           from public.payment_events e
+           where e.hotel_id = p_hotel_id
+             and e.payment_id = v_payment.id
+             and e.event_type = 'reversal'
+         ), 0),
+         2
+       ) = round(v_payment.amount, 2) then
+
+      perform set_config('app.hospiq_payment_rpc', 'on', true);
+
+      update public.payments
+      set payment_status = 'reversed'
+      where id = v_payment.id
+        and hotel_id = p_hotel_id;
+
+      perform set_config('app.hospiq_payment_rpc', 'off', true);
+
+    end if;
+
+  elsif v_request.request_type = 'payment_correction' then
+    select *
+    into v_payment
+    from public.payments p
+    where p.id = v_request.payment_id
+      and p.hotel_id = p_hotel_id
+      and p.booking_id = v_request.booking_id
+    for update;
+
+    if not found then
+      raise exception 'Payment not found.';
+    end if;
+
+    insert into public.payment_events (
+      hotel_id,
+      booking_id,
+      payment_id,
+      financial_action_request_id,
+      event_type,
+      amount,
+      reference,
+      details,
+      created_by
+    )
+    values (
+      p_hotel_id,
+      v_request.booking_id,
+      v_payment.id,
+      v_request.id,
+      'correction',
+      v_request.requested_amount,
+      v_completion_reference,
+      jsonb_build_object(
+        'reason', v_request.reason,
+        'note', 'Correction record only. Original payment remains unchanged.'
+      ),
+      auth.uid()
+    );
+
+  elsif v_request.request_type = 'discount' then
+    if v_booking.status not in ('reserved', 'checked_in') then
+      raise exception 'Discounts can only be applied to active bookings.';
+    end if;
+
+    if v_booking.discount_amount + v_request.requested_amount > v_booking.total_amount then
+      raise exception 'Discount would exceed the booking total.';
+    end if;
+
+    update public.bookings
+    set discount_amount = round(
+      discount_amount + v_request.requested_amount,
+      2
+    )
+    where id = v_booking.id
+      and hotel_id = p_hotel_id;
+
+    insert into public.payment_events (
+      hotel_id,
+      booking_id,
+      financial_action_request_id,
+      event_type,
+      amount,
+      reference,
+      details,
+      created_by
+    )
+    values (
+      p_hotel_id,
+      v_booking.id,
+      v_request.id,
+      'adjustment',
+      v_request.requested_amount,
+      v_completion_reference,
+      jsonb_build_object(
+        'adjustment_type', 'approved_discount',
+        'reason', v_request.reason
+      ),
+      auth.uid()
+    );
+
+  elsif v_request.request_type = 'unpaid_checkout' then
+    if v_booking.status <> 'checked_in' then
+      raise exception 'Only checked-in bookings can use unpaid checkout approval.';
+    end if;
+
+    v_balance := public.get_hotel_booking_balance(
+      p_hotel_id,
+      v_booking.id
+    );
+
+    if round(v_balance, 2) <> round(v_request.requested_amount, 2) then
+      raise exception 'Outstanding balance has changed since approval. A new financial request is required.';
+    end if;
+
+    select r.status
+    into v_room_status
+    from public.rooms r
+    where r.id = v_booking.room_id
+      and r.hotel_id = p_hotel_id
+    for update;
+
+    if not found then
+      raise exception 'Booking room not found.';
+    end if;
+
+    if v_room_status <> 'occupied' then
+      raise exception 'The booking room is not currently occupied.';
+    end if;
+
+    v_checkout_time := now();
+
+    update public.bookings
+    set
+      status = 'checked_out',
+      actual_check_out = v_checkout_time
+    where id = v_booking.id
+      and hotel_id = p_hotel_id;
+
+    if exists (
+      select 1
+      from public.bookings b
+      where b.hotel_id = p_hotel_id
+        and b.room_id = v_booking.room_id
+        and b.status = 'reserved'
+        and b.expected_check_out > v_checkout_time
+    ) then
+      update public.rooms
+      set status = 'reserved'
+      where id = v_booking.room_id
+        and hotel_id = p_hotel_id;
+    else
+      update public.rooms
+      set status = 'cleaning'
+      where id = v_booking.room_id
+        and hotel_id = p_hotel_id;
+    end if;
+
+  else
+    raise exception 'Unsupported financial request type.';
   end if;
-
-  v_event_type :=
-    case v_request.request_type
-      when 'refund' then 'refund'
-      when 'reversal' then 'reversal'
-      when 'payment_correction' then 'correction'
-      else 'adjustment'
-    end;
-
-  insert into public.payment_events (
-    hotel_id,
-    booking_id,
-    payment_id,
-    financial_action_request_id,
-    event_type,
-    amount,
-    reference,
-    details,
-    created_by
-  )
-  values (
-    p_hotel_id,
-    v_request.booking_id,
-    v_request.payment_id,
-    v_request.id,
-    v_event_type,
-    v_request.requested_amount,
-    trim(p_completion_reference),
-    jsonb_build_object(
-      'request_type', v_request.request_type,
-      'reason', v_request.reason,
-      'completed_by', auth.uid()
-    ),
-    auth.uid()
-  );
 
   update public.financial_action_requests
   set
     status = 'completed',
     completed_at = now(),
-    completion_reference = trim(p_completion_reference)
+    completion_reference = v_completion_reference
   where id = v_request.id
     and hotel_id = p_hotel_id;
 
@@ -633,7 +1008,9 @@ end;
 $$;
 
 
--- 7. OPEN A CASH SHIFT
+-- =====================================================
+-- 9. OPEN CASH RECONCILIATION
+-- =====================================================
 
 create or replace function public.open_cash_reconciliation(
   p_hotel_id uuid,
@@ -648,7 +1025,6 @@ as $$
 declare
   v_shift_id uuid;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
   end if;
@@ -665,7 +1041,7 @@ begin
   end if;
 
   if p_opening_float is null or p_opening_float < 0 then
-    raise exception 'Opening float cannot be negative.';
+    raise exception 'Opening cash cannot be negative.';
   end if;
 
   if p_staff_notes is not null
@@ -692,11 +1068,9 @@ end;
 $$;
 
 
--- 8. SUBMIT CASH RECONCILIATION
---
--- Expected cash is calculated from recorded cash
--- payment events, refunds and reversals.
--- It is never accepted from the frontend.
+-- =====================================================
+-- 10. SUBMIT CASH RECONCILIATION
+-- =====================================================
 
 create or replace function public.submit_cash_reconciliation(
   p_hotel_id uuid,
@@ -711,44 +1085,28 @@ set search_path = ''
 as $$
 declare
   v_shift public.cash_reconciliations%rowtype;
-  v_expected_cash numeric(14,2);
-  v_variance numeric(14,2);
-  v_end_time timestamptz;
+  v_expected numeric(14,2);
+  v_cash_in numeric(14,2);
+  v_cash_out numeric(14,2);
+  v_ended_at timestamptz;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
   end if;
 
-  if p_declared_cash is null or p_declared_cash < 0 then
-    raise exception 'Declared cash cannot be negative.';
-  end if;
-
-  select *
-  into v_shift
-  from public.cash_reconciliations
-  where id = p_shift_id
-    and hotel_id = p_hotel_id
-  for update;
-
-  if not found then
-    raise exception 'Cash shift not found.';
-  end if;
-
-  if v_shift.staff_id <> auth.uid()
-     and not public.has_hotel_role(
-       p_hotel_id,
-       array['owner', 'manager']::text[]
-     ) then
-    raise exception 'You are not authorized to submit this cash shift.';
+  if not public.has_hotel_role(
+    p_hotel_id,
+    array['owner', 'manager', 'receptionist']::text[]
+  ) then
+    raise exception 'You are not authorized to submit cash reconciliation.';
   end if;
 
   if not public.can_operate_hotel(p_hotel_id) then
     raise exception 'This hotel does not currently have operational access.';
   end if;
 
-  if v_shift.status <> 'open' then
-    raise exception 'Only open cash shifts can be submitted.';
+  if p_declared_cash is null or p_declared_cash < 0 then
+    raise exception 'Declared cash cannot be negative.';
   end if;
 
   if p_staff_notes is not null
@@ -756,60 +1114,83 @@ begin
     raise exception 'Staff notes are too long.';
   end if;
 
-  v_end_time := now();
+  select *
+  into v_shift
+  from public.cash_reconciliations c
+  where c.id = p_shift_id
+    and c.hotel_id = p_hotel_id
+  for update;
 
-  select round(
-    v_shift.opening_float
-    + coalesce(
-      sum(
-        case
-          when pe.event_type = 'payment_recorded'
-            then pe.amount
-          when pe.event_type in ('refund', 'reversal')
-            then -pe.amount
-          else 0
-        end
-      ),
-      0
-    ),
-    2
-  )
-  into v_expected_cash
-  from public.payment_events pe
+  if not found then
+    raise exception 'Cash shift not found.';
+  end if;
+
+  if v_shift.status <> 'open' then
+    raise exception 'Only open cash shifts can be submitted.';
+  end if;
+
+  if v_shift.staff_id <> auth.uid()
+     and not public.has_hotel_role(
+       p_hotel_id,
+       array['owner', 'manager']::text[]
+     ) then
+    raise exception 'You can only submit your own cash shift.';
+  end if;
+
+  v_ended_at := now();
+
+  select
+    coalesce(sum(
+      case when e.event_type = 'payment_recorded'
+        then e.amount else 0 end
+    ), 0),
+    coalesce(sum(
+      case when e.event_type in ('refund', 'reversal')
+        then e.amount else 0 end
+    ), 0)
+  into v_cash_in, v_cash_out
+  from public.payment_events e
   join public.payments p
-    on p.id = pe.payment_id
-   and p.hotel_id = pe.hotel_id
-  where pe.hotel_id = p_hotel_id
+    on p.id = e.payment_id
+   and p.hotel_id = e.hotel_id
+  where e.hotel_id = p_hotel_id
     and p.payment_method = 'cash'
-    and pe.created_by = v_shift.staff_id
-    and pe.created_at >= v_shift.shift_started_at
-    and pe.created_at <= v_end_time;
+    and e.created_by = v_shift.staff_id
+    and e.created_at >= v_shift.shift_started_at
+    and e.created_at <= v_ended_at
+    and e.event_type in ('payment_recorded', 'refund', 'reversal');
 
-  v_variance := round(
-    p_declared_cash - v_expected_cash,
+  v_expected := round(
+    v_shift.opening_float + v_cash_in - v_cash_out,
     2
   );
 
+  if v_expected < 0 then
+    raise exception 'Calculated cash is negative. Review cash transactions before submitting.';
+  end if;
+
   update public.cash_reconciliations
   set
-    shift_ended_at = v_end_time,
-    expected_cash = v_expected_cash,
+    shift_ended_at = v_ended_at,
+    expected_cash = v_expected,
     declared_cash = round(p_declared_cash, 2),
-    variance = v_variance,
-    status = 'submitted',
+    variance = round(p_declared_cash - v_expected, 2),
     staff_notes = coalesce(
       nullif(trim(p_staff_notes), ''),
       staff_notes
-    )
+    ),
+    status = 'submitted'
   where id = p_shift_id
     and hotel_id = p_hotel_id;
 
-  return v_variance;
+  return v_expected;
 end;
 $$;
 
 
--- 9. REVIEW A SUBMITTED CASH RECONCILIATION
+-- =====================================================
+-- 11. REVIEW CASH RECONCILIATION
+-- =====================================================
 
 create or replace function public.review_cash_reconciliation(
   p_hotel_id uuid,
@@ -822,11 +1203,9 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_status text;
-  v_variance numeric(14,2);
-  v_result text;
+  v_shift public.cash_reconciliations%rowtype;
+  v_new_status text;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
   end if;
@@ -835,22 +1214,11 @@ begin
     p_hotel_id,
     array['owner', 'manager']::text[]
   ) then
-    raise exception 'Only hotel owners and managers can review cash reconciliations.';
+    raise exception 'Only owners and managers can review cash reconciliation.';
   end if;
 
-  select status, variance
-  into v_status, v_variance
-  from public.cash_reconciliations
-  where id = p_shift_id
-    and hotel_id = p_hotel_id
-  for update;
-
-  if not found then
-    raise exception 'Cash reconciliation not found.';
-  end if;
-
-  if v_status <> 'submitted' then
-    raise exception 'Only submitted cash reconciliations can be reviewed.';
+  if not public.can_operate_hotel(p_hotel_id) then
+    raise exception 'This hotel does not currently have operational access.';
   end if;
 
   if p_review_notes is not null
@@ -858,94 +1226,103 @@ begin
     raise exception 'Review notes are too long.';
   end if;
 
-  v_result :=
-    case
-      when v_variance = 0 then 'reconciled'
-      else 'discrepancy'
-    end;
+  select *
+  into v_shift
+  from public.cash_reconciliations c
+  where c.id = p_shift_id
+    and c.hotel_id = p_hotel_id
+  for update;
+
+  if not found then
+    raise exception 'Cash reconciliation not found.';
+  end if;
+
+  if v_shift.status <> 'submitted' then
+    raise exception 'Only submitted cash reconciliations can be reviewed.';
+  end if;
+
+  if v_shift.staff_id = auth.uid() then
+    raise exception 'You cannot review your own cash reconciliation.';
+  end if;
+
+  if v_shift.variance = 0 then
+    v_new_status := 'reconciled';
+  else
+    v_new_status := 'discrepancy';
+  end if;
 
   update public.cash_reconciliations
   set
-    status = v_result,
+    status = v_new_status,
     reviewer_id = auth.uid(),
     reviewed_at = now(),
     review_notes = nullif(trim(p_review_notes), '')
   where id = p_shift_id
     and hotel_id = p_hotel_id;
 
-  return v_result;
+  return v_new_status;
 end;
 $$;
 
 
--- 10. RPC EXECUTION PERMISSIONS
+-- =====================================================
+-- 12. FUNCTION EXECUTION PERMISSIONS
+-- =====================================================
 
-revoke all on function public.record_hotel_payment(
-  uuid, uuid, text, numeric, text, text
-) from public, anon;
+revoke all on function public.get_hotel_booking_balance(uuid, uuid)
+from public, anon, authenticated;
 
-revoke all on function public.verify_hotel_payment(
-  uuid, uuid, text
-) from public, anon;
+revoke all on function public.record_hotel_payment(uuid, uuid, text, numeric, text, text)
+from public, anon;
 
-revoke all on function public.request_financial_action(
-  uuid, uuid, text, numeric, text, uuid
-) from public, anon;
+revoke all on function public.verify_hotel_payment(uuid, uuid, text)
+from public, anon;
 
-revoke all on function public.review_financial_action(
-  uuid, uuid, text, text
-) from public, anon;
+revoke all on function public.request_financial_action(uuid, uuid, text, numeric, text, uuid)
+from public, anon;
 
-revoke all on function public.complete_financial_action(
-  uuid, uuid, text
-) from public, anon;
+revoke all on function public.review_financial_action(uuid, uuid, text, text)
+from public, anon;
 
-revoke all on function public.open_cash_reconciliation(
-  uuid, numeric, text
-) from public, anon;
+revoke all on function public.complete_financial_action(uuid, uuid, text)
+from public, anon;
 
-revoke all on function public.submit_cash_reconciliation(
-  uuid, uuid, numeric, text
-) from public, anon;
+revoke all on function public.open_cash_reconciliation(uuid, numeric, text)
+from public, anon;
 
-revoke all on function public.review_cash_reconciliation(
-  uuid, uuid, text
-) from public, anon;
+revoke all on function public.submit_cash_reconciliation(uuid, uuid, numeric, text)
+from public, anon;
+
+revoke all on function public.review_cash_reconciliation(uuid, uuid, text)
+from public, anon;
 
 
-grant execute on function public.record_hotel_payment(
-  uuid, uuid, text, numeric, text, text
-) to authenticated;
+grant execute on function public.record_hotel_payment(uuid, uuid, text, numeric, text, text)
+to authenticated;
 
-grant execute on function public.verify_hotel_payment(
-  uuid, uuid, text
-) to authenticated;
+grant execute on function public.verify_hotel_payment(uuid, uuid, text)
+to authenticated;
 
-grant execute on function public.request_financial_action(
-  uuid, uuid, text, numeric, text, uuid
-) to authenticated;
+grant execute on function public.request_financial_action(uuid, uuid, text, numeric, text, uuid)
+to authenticated;
 
-grant execute on function public.review_financial_action(
-  uuid, uuid, text, text
-) to authenticated;
+grant execute on function public.review_financial_action(uuid, uuid, text, text)
+to authenticated;
 
-grant execute on function public.complete_financial_action(
-  uuid, uuid, text
-) to authenticated;
+grant execute on function public.complete_financial_action(uuid, uuid, text)
+to authenticated;
 
-grant execute on function public.open_cash_reconciliation(
-  uuid, numeric, text
-) to authenticated;
+grant execute on function public.open_cash_reconciliation(uuid, numeric, text)
+to authenticated;
 
-grant execute on function public.submit_cash_reconciliation(
-  uuid, uuid, numeric, text
-) to authenticated;
+grant execute on function public.submit_cash_reconciliation(uuid, uuid, numeric, text)
+to authenticated;
 
-grant execute on function public.review_cash_reconciliation(
-  uuid, uuid, text
-) to authenticated;
+grant execute on function public.review_cash_reconciliation(uuid, uuid, text)
+to authenticated;
 
 
 -- =====================================================
 -- END OF MIGRATION 009
+-- DEVELOPED BY JOMA'S MEDIA
 -- =====================================================
