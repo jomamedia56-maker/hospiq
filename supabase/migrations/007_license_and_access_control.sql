@@ -2,6 +2,7 @@
 -- =====================================================
 -- HOSPIQ LICENSE AND ACCESS CONTROL
 -- Migration: 007
+-- Manual Bank Transfer
 -- Developed by JOMA'S MEDIA
 -- =====================================================
 
@@ -13,8 +14,22 @@ create table public.hotel_license_payments (
   hotel_id uuid not null
     references public.hotels(id) on delete restrict,
 
-  payment_reference text not null unique,
-  flutterwave_transaction_id text unique,
+  -- Internal HOSPIQ payment reference
+  payment_reference text not null unique
+    default (
+      'HOSPIQ-' ||
+      upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
+    ),
+
+  -- Customer's actual bank transfer reference
+  bank_transfer_reference text not null unique,
+
+  sender_name text not null,
+
+  submitted_by uuid not null
+    references auth.users(id) on delete restrict,
+
+  receipt_storage_path text,
 
   amount_ngn integer not null default 100000
     check (amount_ngn = 100000),
@@ -26,14 +41,18 @@ create table public.hotel_license_payments (
     check (payment_status in (
       'pending',
       'successful',
-      'failed'
+      'rejected'
     )),
 
-  payment_gateway text not null default 'flutterwave'
-    check (payment_gateway = 'flutterwave'),
+  payment_gateway text not null default 'manual_bank_transfer'
+    check (payment_gateway = 'manual_bank_transfer'),
+
+  verified_by uuid
+    references auth.users(id) on delete restrict,
 
   verified_at timestamptz,
-  gateway_response jsonb,
+
+  verification_notes text,
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -47,6 +66,9 @@ on public.hotel_license_payments(hotel_id, created_at desc);
 create index license_payments_status_idx
 on public.hotel_license_payments(payment_status);
 
+create index license_payments_submitter_idx
+on public.hotel_license_payments(submitted_by);
+
 -- 3. UPDATED_AT TRIGGER
 
 create trigger license_payments_updated_at
@@ -59,6 +81,7 @@ execute function public.set_updated_at();
 create or replace function public.validate_license_payment()
 returns trigger
 language plpgsql
+security definer
 set search_path = ''
 as $$
 begin
@@ -70,16 +93,34 @@ begin
     raise exception 'HOSPIQ license payments must use NGN.';
   end if;
 
-  if new.payment_gateway <> 'flutterwave' then
-    raise exception 'Unsupported payment gateway.';
+  if new.payment_gateway <> 'manual_bank_transfer' then
+    raise exception 'Unsupported payment method.';
   end if;
 
-  if new.payment_status = 'successful'
+  if new.payment_status = 'successful' then
+
+    if coalesce(auth.role(), '') <> 'service_role' then
+      raise exception 'Only the authorized server can verify payments.';
+    end if;
+
+    if new.bank_transfer_reference is null
+       or new.verified_by is null
+       or new.verified_at is null then
+      raise exception 'Verified payments require bank reference and verification details.';
+    end if;
+  end if;
+
+  if new.payment_status = 'rejected'
      and (
-       new.flutterwave_transaction_id is null
-       or new.verified_at is null
+       new.verification_notes is null
+       or length(trim(new.verification_notes)) = 0
      ) then
-    raise exception 'Successful payment requires verified transaction details.';
+    raise exception 'A rejection reason is required.';
+  end if;
+
+  if tg_op = 'UPDATE'
+     and old.payment_status = 'successful' then
+    raise exception 'Verified license payments cannot be modified.';
   end if;
 
   return new;
@@ -91,7 +132,41 @@ before insert or update on public.hotel_license_payments
 for each row
 execute function public.validate_license_payment();
 
--- 5. LICENSE PAYMENT VISIBILITY
+-- 5. AUTOMATIC LICENSE ACTIVATION AFTER VERIFICATION
+
+create or replace function public.activate_hotel_after_license_payment()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.payment_status = 'successful'
+     and (
+       tg_op = 'INSERT'
+       or old.payment_status is distinct from 'successful'
+     ) then
+
+    update public.hotels
+    set license_status = 'active'
+    where id = new.hotel_id;
+
+    if not found then
+      raise exception 'Hotel workspace not found.';
+    end if;
+
+  end if;
+
+  return new;
+end;
+$$;
+
+create trigger activate_hotel_after_license_payment_trigger
+after insert or update on public.hotel_license_payments
+for each row
+execute function public.activate_hotel_after_license_payment();
+
+-- 6. LICENSE PAYMENT VISIBILITY
 
 alter table public.hotel_license_payments
 enable row level security;
@@ -115,7 +190,7 @@ revoke insert, update, delete, truncate
 on public.hotel_license_payments
 from anon, authenticated;
 
--- 6. CHECK HOTEL OPERATIONAL ACCESS
+-- 7. CHECK HOTEL OPERATIONAL ACCESS
 
 create or replace function public.can_operate_hotel(
   p_hotel_id uuid
@@ -152,7 +227,7 @@ grant execute on function
   public.can_operate_hotel(uuid)
 to authenticated;
 
--- 7. LICENSE ACCESS INFORMATION
+-- 8. LICENSE ACCESS INFORMATION
 
 create or replace function public.get_hotel_license_state(
   p_hotel_id uuid
