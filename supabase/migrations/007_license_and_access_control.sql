@@ -1,12 +1,13 @@
 
 -- =====================================================
--- HOSPIQ LICENSE AND ACCESS CONTROL
+-- HOSPIQ LICENCE AND ACCESS CONTROL
 -- Migration: 007
 -- Manual Bank Transfer
 -- Developed by JOMA'S MEDIA
 -- =====================================================
 
--- 1. HOTEL LICENSE PAYMENT HISTORY
+
+-- 1. HOTEL LICENCE PAYMENT HISTORY
 
 create table public.hotel_license_payments (
   id uuid primary key default gen_random_uuid(),
@@ -17,19 +18,22 @@ create table public.hotel_license_payments (
   payment_reference text not null unique
     default (
       'HOSPIQ-' ||
-      upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
+      upper(
+        substr(
+          replace(gen_random_uuid()::text, '-', ''),
+          1,
+          12
+        )
+      )
     ),
 
-  bank_transfer_reference text not null unique
-    check (length(btrim(bank_transfer_reference)) > 0),
+  transfer_reference text,
+  sender_name text,
 
-  sender_name text not null
-    check (length(btrim(sender_name)) > 0),
+  receipt_storage_path text,
 
   submitted_by uuid not null
     references auth.users(id) on delete restrict,
-
-  receipt_storage_path text,
 
   amount_ngn integer not null default 100000
     check (amount_ngn = 100000),
@@ -37,58 +41,86 @@ create table public.hotel_license_payments (
   currency text not null default 'NGN'
     check (currency = 'NGN'),
 
-  payment_status text not null default 'pending'
-    check (payment_status in (
-      'pending',
-      'successful',
-      'rejected'
-    )),
+  gateway text not null default 'manual_bank_transfer'
+    check (gateway = 'manual_bank_transfer'),
 
-  payment_gateway text not null default 'manual_bank_transfer'
-    check (payment_gateway = 'manual_bank_transfer'),
+  status text not null default 'pending'
+    check (
+      status in ('pending', 'successful', 'rejected')
+    ),
 
   verified_by uuid
     references auth.users(id) on delete restrict,
 
   verified_at timestamptz,
-
   verification_notes text,
 
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+
+  constraint license_payment_verification_consistency
+    check (
+      (
+        status = 'pending'
+        and verified_by is null
+        and verified_at is null
+      )
+      or
+      (
+        status in ('successful', 'rejected')
+        and verified_by is not null
+        and verified_at is not null
+      )
+    )
 );
 
--- 2. PAYMENT INDEXES
 
-create index license_payments_hotel_idx
-on public.hotel_license_payments(hotel_id, created_at desc);
+-- 2. LICENCE PAYMENT INDEXES
 
-create index license_payments_status_idx
-on public.hotel_license_payments(payment_status);
+create index license_payments_hotel_status_idx
+on public.hotel_license_payments (
+  hotel_id,
+  status,
+  created_at desc
+);
 
 create index license_payments_submitter_idx
-on public.hotel_license_payments(submitted_by);
-
--- Prevent simultaneous pending payments for one hotel.
-create unique index license_payments_one_pending_per_hotel_idx
-on public.hotel_license_payments(hotel_id)
-where payment_status = 'pending';
-
--- Prevent duplicate bank references with different letter casing
--- or accidental surrounding spaces.
-create unique index license_payments_normalized_bank_reference_idx
-on public.hotel_license_payments(
-  lower(btrim(bank_transfer_reference))
+on public.hotel_license_payments (
+  submitted_by,
+  created_at desc
 );
 
+create unique index one_pending_license_payment_per_hotel_idx
+on public.hotel_license_payments (hotel_id)
+where status = 'pending';
+
+create unique index normalized_license_transfer_reference_idx
+on public.hotel_license_payments (
+  lower(trim(transfer_reference))
+)
+where transfer_reference is not null
+  and trim(transfer_reference) <> '';
+
+
 -- 3. UPDATED_AT TRIGGER
+
+drop trigger if exists license_payments_updated_at
+on public.hotel_license_payments;
 
 create trigger license_payments_updated_at
 before update on public.hotel_license_payments
 for each row
 execute function public.set_updated_at();
 
--- 4. PAYMENT VALIDATION AND STATE PROTECTION
+
+-- 4. VALIDATE LICENCE PAYMENT SUBMISSIONS
+--
+-- Only the service role may insert or update payment
+-- verification records through the trusted Worker.
+--
+-- A submitted receipt is not proof of payment.
+-- Verification requires independent confirmation
+-- that the money reached the designated account.
 
 create or replace function public.validate_license_payment()
 returns trigger
@@ -98,117 +130,111 @@ set search_path = ''
 as $$
 begin
 
-  -- Only the trusted backend may create payment records.
+  if coalesce(auth.role(), '') <> 'service_role' then
+    raise exception 'Only the authorized platform payment service can process licence payments.';
+  end if;
+
   if tg_op = 'INSERT' then
 
-    if coalesce(auth.role(), '') <> 'service_role' then
-      raise exception 'Only the authorized server can create payment records.';
-    end if;
-
-    -- New payments must always begin as pending.
-    if new.payment_status <> 'pending' then
-      raise exception 'New license payments must begin as pending.';
+    if new.status <> 'pending' then
+      raise exception 'New licence payments must begin as pending.';
     end if;
 
     if new.verified_by is not null
        or new.verified_at is not null then
-      raise exception 'New payments cannot contain verification details.';
+      raise exception 'New licence payments cannot contain verification details.';
     end if;
 
+    if new.amount_ngn <> 100000
+       or new.currency <> 'NGN'
+       or new.gateway <> 'manual_bank_transfer' then
+      raise exception 'Invalid HOSPIQ licence payment configuration.';
+    end if;
+
+    if new.submitted_by is null then
+      raise exception 'A payment submitter is required.';
+    end if;
+
+    if new.transfer_reference is not null
+       and char_length(trim(new.transfer_reference)) > 120 then
+      raise exception 'Transfer reference is too long.';
+    end if;
+
+    if new.sender_name is not null
+       and char_length(trim(new.sender_name)) > 150 then
+      raise exception 'Sender name is too long.';
+    end if;
+
+    if new.receipt_storage_path is not null
+       and char_length(trim(new.receipt_storage_path)) > 500 then
+      raise exception 'Receipt storage path is too long.';
+    end if;
+
+    return new;
   end if;
 
-  -- Fixed payment requirements.
-  if new.amount_ngn <> 100000 then
-    raise exception 'HOSPIQ license fee must be NGN 100,000.';
-  end if;
 
-  if new.currency <> 'NGN' then
-    raise exception 'HOSPIQ license payments must use NGN.';
-  end if;
-
-  if new.payment_gateway <> 'manual_bank_transfer' then
-    raise exception 'Unsupported payment method.';
-  end if;
-
-  if length(btrim(new.bank_transfer_reference)) = 0 then
-    raise exception 'A valid bank transfer reference is required.';
-  end if;
-
-  if length(btrim(new.sender_name)) = 0 then
-    raise exception 'The sender name is required.';
-  end if;
-
-  -- Updates are restricted to one final transition:
-  -- pending -> successful OR pending -> rejected.
   if tg_op = 'UPDATE' then
 
-    if coalesce(auth.role(), '') <> 'service_role' then
-      raise exception 'Only the authorized server can update payment records.';
+    if old.status <> 'pending' then
+      raise exception 'A processed licence payment cannot be changed.';
     end if;
 
-    if old.payment_status <> 'pending' then
-      raise exception 'Finalized payment records cannot be modified.';
-    end if;
-
-    if new.payment_status not in ('successful', 'rejected') then
-      raise exception 'Invalid payment status transition.';
-    end if;
-
-    -- Protect the original payment submission details.
     if new.id is distinct from old.id
        or new.hotel_id is distinct from old.hotel_id
        or new.payment_reference is distinct from old.payment_reference
-       or new.bank_transfer_reference is distinct from old.bank_transfer_reference
+       or new.transfer_reference is distinct from old.transfer_reference
        or new.sender_name is distinct from old.sender_name
-       or new.submitted_by is distinct from old.submitted_by
        or new.receipt_storage_path is distinct from old.receipt_storage_path
+       or new.submitted_by is distinct from old.submitted_by
        or new.amount_ngn is distinct from old.amount_ngn
        or new.currency is distinct from old.currency
-       or new.payment_gateway is distinct from old.payment_gateway
+       or new.gateway is distinct from old.gateway
        or new.created_at is distinct from old.created_at then
-
-      raise exception 'Original payment submission details cannot be changed.';
+      raise exception 'Submitted licence payment details cannot be altered during verification.';
     end if;
 
-  end if;
-
-  -- Both successful and rejected payments require
-  -- an identified verifier and verification timestamp.
-  if new.payment_status in ('successful', 'rejected') then
-
-    if coalesce(auth.role(), '') <> 'service_role' then
-      raise exception 'Only the authorized server can finalize payments.';
+    if new.status not in ('successful', 'rejected') then
+      raise exception 'A pending payment can only be approved or rejected.';
     end if;
 
-    if new.verified_by is null or new.verified_at is null then
-      raise exception 'Finalized payments require verification details.';
+    if new.verified_by is null
+       or new.verified_at is null then
+      raise exception 'Verification identity and timestamp are required.';
     end if;
 
-  end if;
+    if new.verified_by = old.submitted_by then
+      raise exception 'A payment submitter cannot verify their own payment.';
+    end if;
 
-  if new.payment_status = 'rejected'
-     and (
-       new.verification_notes is null
-       or length(btrim(new.verification_notes)) = 0
-     ) then
+    if new.amount_ngn <> 100000
+       or new.currency <> 'NGN'
+       or new.gateway <> 'manual_bank_transfer' then
+      raise exception 'Licence payment configuration cannot be changed.';
+    end if;
 
-    raise exception 'A rejection reason is required.';
-
+    return new;
   end if;
 
   return new;
 end;
 $$;
 
+
+drop trigger if exists validate_license_payment_trigger
+on public.hotel_license_payments;
+
 create trigger validate_license_payment_trigger
-before insert or update on public.hotel_license_payments
+before insert or update
+on public.hotel_license_payments
 for each row
 execute function public.validate_license_payment();
 
-revoke all on function public.validate_license_payment()
-from public, anon, authenticated;
 
--- 5. AUTOMATIC LICENSE ACTIVATION AFTER VERIFICATION
+-- 5. AUTOMATIC HOTEL LICENCE ACTIVATION
+--
+-- A hotel becomes active only after the trusted
+-- verification service marks its payment successful.
 
 create or replace function public.activate_hotel_after_license_payment()
 returns trigger
@@ -218,19 +244,19 @@ set search_path = ''
 as $$
 begin
 
-  if new.payment_status = 'successful' then
+  if new.status = 'successful'
+     and old.status is distinct from 'successful' then
 
-    if tg_op = 'INSERT'
-       or old.payment_status is distinct from 'successful' then
+    update public.hotels
+    set
+      license_status = 'active',
+      license_paid_at = new.verified_at,
+      license_payment_reference = new.payment_reference,
+      updated_at = now()
+    where id = new.hotel_id;
 
-      update public.hotels
-      set license_status = 'active'
-      where id = new.hotel_id;
-
-      if not found then
-        raise exception 'Hotel workspace not found.';
-      end if;
-
+    if not found then
+      raise exception 'Hotel workspace not found for licence activation.';
     end if;
 
   end if;
@@ -239,20 +265,29 @@ begin
 end;
 $$;
 
+
+drop trigger if exists activate_hotel_after_license_payment_trigger
+on public.hotel_license_payments;
+
 create trigger activate_hotel_after_license_payment_trigger
-after insert or update on public.hotel_license_payments
+after update of status
+on public.hotel_license_payments
 for each row
 execute function public.activate_hotel_after_license_payment();
 
-revoke all on function public.activate_hotel_after_license_payment()
-from public, anon, authenticated;
 
--- 6. LICENSE PAYMENT VISIBILITY
+-- 6. ENABLE ROW LEVEL SECURITY
 
 alter table public.hotel_license_payments
 enable row level security;
 
-create policy "Hotel owners and managers can view license payments"
+
+-- 7. LICENCE PAYMENT READ POLICIES
+
+drop policy if exists license_payments_management_read
+on public.hotel_license_payments;
+
+create policy license_payments_management_read
 on public.hotel_license_payments
 for select
 to authenticated
@@ -263,15 +298,21 @@ using (
   )
 );
 
-grant select
-on public.hotel_license_payments
-to authenticated;
 
-revoke insert, update, delete, truncate
-on public.hotel_license_payments
+-- 8. RESTRICT DIRECT WRITES
+
+revoke all on public.hotel_license_payments
 from anon, authenticated;
 
--- 7. CHECK HOTEL OPERATIONAL ACCESS
+grant select on public.hotel_license_payments
+to authenticated;
+
+
+-- 9. HOTEL OPERATIONAL ACCESS CHECK
+--
+-- Uses the authenticated user's active membership.
+-- The trial is valid only until trial_ends_at.
+-- Active paid licences remain operational.
 
 create or replace function public.can_operate_hotel(
   p_hotel_id uuid
@@ -285,36 +326,30 @@ as $$
   select exists (
     select 1
     from public.hotels h
-    join public.hotel_memberships m
-      on m.hotel_id = h.id
+    join public.hotel_memberships hm
+      on hm.hotel_id = h.id
     where h.id = p_hotel_id
-      and m.user_id = (select auth.uid())
-      and m.status = 'active'
+      and hm.user_id = (select auth.uid())
+      and hm.status = 'active'
       and (
-        (
+        h.license_status = 'active'
+        or (
           h.license_status = 'trialing'
           and h.trial_ends_at > now()
         )
-        or h.license_status = 'active'
       )
   );
 $$;
 
-revoke all on function
-  public.can_operate_hotel(uuid)
-from public, anon;
 
-grant execute on function
-  public.can_operate_hotel(uuid)
-to authenticated;
-
--- 8. LICENSE ACCESS INFORMATION
+-- 10. LICENCE STATE LOOKUP
 
 create or replace function public.get_hotel_license_state(
   p_hotel_id uuid
 )
 returns table (
   license_status text,
+  trial_started_at timestamptz,
   trial_ends_at timestamptz,
   license_amount_ngn integer,
   operational_access boolean
@@ -325,35 +360,69 @@ security definer
 set search_path = ''
 as $$
   select
-    h.license_status,
+    case
+      when h.license_status = 'trialing'
+       and h.trial_ends_at <= now()
+        then 'expired'
+      else h.license_status
+    end as license_status,
+
+    h.trial_started_at,
     h.trial_ends_at,
     h.license_amount_ngn,
-    (
-      (
-        h.license_status = 'trialing'
-        and h.trial_ends_at > now()
-      )
-      or h.license_status = 'active'
-    ) as operational_access
+
+    public.can_operate_hotel(h.id) as operational_access
+
   from public.hotels h
   where h.id = p_hotel_id
     and exists (
       select 1
-      from public.hotel_memberships m
-      where m.hotel_id = h.id
-        and m.user_id = (select auth.uid())
-        and m.status = 'active'
+      from public.hotel_memberships hm
+      where hm.hotel_id = h.id
+        and hm.user_id = (select auth.uid())
+        and hm.status = 'active'
     );
 $$;
 
-revoke all on function
-  public.get_hotel_license_state(uuid)
+
+-- 11. FUNCTION EXECUTION PERMISSIONS
+
+revoke all on function public.validate_license_payment()
+from public, anon, authenticated;
+
+revoke all on function public.activate_hotel_after_license_payment()
+from public, anon, authenticated;
+
+revoke all on function public.can_operate_hotel(uuid)
 from public, anon;
 
-grant execute on function
-  public.get_hotel_license_state(uuid)
+revoke all on function public.get_hotel_license_state(uuid)
+from public, anon;
+
+grant execute on function public.can_operate_hotel(uuid)
 to authenticated;
 
+grant execute on function public.get_hotel_license_state(uuid)
+to authenticated;
+
+
+-- =====================================================
+-- 12. HOSPIQ MANUAL BANK TRANSFER DETAILS
+-- =====================================================
+--
+-- Display these details in the frontend payment screen.
+-- Do not treat a submitted receipt or reference as
+-- confirmation of actual bank credit.
+--
+-- Bank: OPay
+-- Account Number: 6100337072
+-- Account Name: JOMAS MEDIA
+-- Licence Fee: NGN 100,000
+--
+-- Verification: JOMA'S MEDIA Super Admin only.
+--
+-- Support: +2349112825112
+--
 -- =====================================================
 -- END OF MIGRATION 007
 -- =====================================================
