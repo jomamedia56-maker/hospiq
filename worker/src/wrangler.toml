@@ -7,3 +7,4 @@ workers_dev = true
 
 [vars]
 ALLOWED_ORIGINS = "https://hospiq.pages.dev,https://your-custom-domain.com"
+APP_URL = "https://your-hospiq-website.com"
