@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from "react-router-dom";
 import { motion } from "framer-motion";
 
 import Register from "./pages/Register";
+import Login from "./pages/Login";
 import AuthCallback from "./pages/AuthCallback";
 
 import "./App.css";
@@ -11,7 +12,8 @@ const messages = [
   "SMART HOTEL MANAGEMENT",
   "EVERY STAY. EVERY DETAIL.",
   "HOSPIQ BY JOMA'S MEDIA",
-  "SIMPLIFY YOUR HOTEL OPERATIONS"
+  "SIMPLIFY YOUR HOTEL OPERATIONS",
+  "SMARTER HOSPITALITY MANAGEMENT"
 ];
 
 function Home() {
@@ -23,10 +25,7 @@ function Home() {
           scale: [1, 1.25, 1],
           opacity: [0.2, 0.4, 0.2]
         }}
-        transition={{
-          duration: 6,
-          repeat: Infinity
-        }}
+        transition={{ duration: 6, repeat: Infinity }}
       />
 
       <motion.div
@@ -35,28 +34,14 @@ function Home() {
           scale: [1.2, 1, 1.2],
           opacity: [0.15, 0.35, 0.15]
         }}
-        transition={{
-          duration: 7,
-          repeat: Infinity
-        }}
+        transition={{ duration: 7, repeat: Infinity }}
       />
 
       <motion.div
         className="hospiq-content"
-        initial={{
-          opacity: 0,
-          y: 45,
-          scale: 0.94
-        }}
-        animate={{
-          opacity: 1,
-          y: 0,
-          scale: 1
-        }}
-        transition={{
-          duration: 1,
-          ease: "easeOut"
-        }}
+        initial={{ opacity: 0, y: 45, scale: 0.94 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 1, ease: "easeOut" }}
       >
         <motion.div
           className="hospiq-logo"
@@ -64,42 +49,23 @@ function Home() {
             y: [0, -9, 0],
             rotate: [0, 3, -3, 0]
           }}
-          transition={{
-            duration: 4,
-            repeat: Infinity
-          }}
+          transition={{ duration: 4, repeat: Infinity }}
         >
           H
         </motion.div>
 
         <motion.p
           className="hospiq-label"
-          initial={{
-            opacity: 0,
-            letterSpacing: "2px"
-          }}
-          animate={{
-            opacity: 1,
-            letterSpacing: "5px"
-          }}
-          transition={{
-            duration: 1.2
-          }}
+          initial={{ opacity: 0, letterSpacing: "2px" }}
+          animate={{ opacity: 1, letterSpacing: "5px" }}
+          transition={{ duration: 1.2 }}
         >
           HOTEL MANAGEMENT SYSTEM
         </motion.p>
 
         <motion.h1
-          initial={{
-            opacity: 0,
-            scale: 0.7,
-            y: 30
-          }}
-          animate={{
-            opacity: 1,
-            scale: 1,
-            y: 0
-          }}
+          initial={{ opacity: 0, scale: 0.7, y: 30 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{
             delay: 0.3,
             duration: 0.9,
@@ -112,18 +78,9 @@ function Home() {
 
         <motion.p
           className="hospiq-tagline"
-          initial={{
-            opacity: 0,
-            y: 20
-          }}
-          animate={{
-            opacity: 1,
-            y: 0
-          }}
-          transition={{
-            delay: 0.7,
-            duration: 0.8
-          }}
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.7, duration: 0.8 }}
         >
           Every Stay. Every Detail. Under Control.
         </motion.p>
@@ -136,42 +93,50 @@ function Home() {
         >
           <motion.div
             className="hospiq-marquee-track"
-            animate={{
-              x: ["0%", "-50%"]
-            }}
+            animate={{ x: ["0%", "-50%"] }}
             transition={{
               duration: 25,
               repeat: Infinity,
               ease: "linear"
             }}
           >
-            {[...messages, ...messages].map(
-              (message, index) => (
-                <span key={index}>
-                  {message}
-                  <b>✦</b>
-                </span>
-              )
-            )}
+            {[...messages, ...messages].map((message, index) => (
+              <span key={index}>
+                {message}
+                <b>✦</b>
+              </span>
+            ))}
+          </motion.div>
+        </motion.div>
+
+        <motion.div
+          className="hospiq-home-actions"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 1.1 }}
+        >
+          <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.96 }}>
+            <a href="/register" className="hospiq-home-button primary">
+              Register Your Hotel
+            </a>
+          </motion.div>
+
+          <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.96 }}>
+            <a href="/login" className="hospiq-home-button secondary">
+              Sign In
+            </a>
           </motion.div>
         </motion.div>
 
         <motion.div
           className="hospiq-brand-credit"
-          initial={{
-            opacity: 0,
-            y: 20
-          }}
-          animate={{
-            opacity: 1,
-            y: 0
-          }}
-          transition={{ delay: 1.2 }}
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 1.3 }}
         >
           <p>
             Developed by <strong>JOMA'S MEDIA</strong>
           </p>
-
           <p>
             Powered by <strong>JOMA'S MEDIA</strong>
           </p>
@@ -183,10 +148,7 @@ function Home() {
             y: [0, 8, 0],
             opacity: [0.5, 1, 0.5]
           }}
-          transition={{
-            duration: 2,
-            repeat: Infinity
-          }}
+          transition={{ duration: 2, repeat: Infinity }}
         >
           ✦
         </motion.div>
@@ -200,20 +162,13 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Home />} />
 
-      <Route
-        path="/register"
-        element={<Register />}
-      />
+      <Route path="/register" element={<Register />} />
 
-      <Route
-        path="/auth/callback"
-        element={<AuthCallback />}
-      />
+      <Route path="/login" element={<Login />} />
 
-      <Route
-        path="*"
-        element={<Navigate to="/" replace />}
-      />
+      <Route path="/auth/callback" element={<AuthCallback />} />
+
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
