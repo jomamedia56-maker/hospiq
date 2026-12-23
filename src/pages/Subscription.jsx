@@ -1,5 +1,5 @@
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
@@ -14,7 +14,8 @@ import {
   Copy,
   MessageCircle,
   Send,
-  LockKeyhole
+  LockKeyhole,
+  XCircle
 } from "lucide-react";
 
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -47,11 +48,14 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
   const [senderName, setSenderName] = useState("");
   const [bankReference, setBankReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [loadingPayment, setLoadingPayment] = useState(false);
   const [error, setError] = useState("");
   const [payment, setPayment] = useState(null);
+  const [whatsappUrl, setWhatsappUrl] = useState("");
   const [copied, setCopied] = useState(false);
 
   const active = license.status === "active";
+
   const expired =
     license.status === "expired" ||
     license.trial_expired === true;
@@ -78,19 +82,72 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
     Math.min(100, (trialDays / 7) * 100)
   );
 
+  const paymentPending =
+    payment?.payment_status === "pending";
+
+  const paymentRejected =
+    payment?.payment_status === "rejected";
+
+  const paymentSuccessful =
+    payment?.payment_status === "successful";
+
   let statusLabel = "Trial active";
   let statusClass = "trial";
 
-  if (active) {
+  if (active || paymentSuccessful) {
     statusLabel = "Licensed";
     statusClass = "active";
   } else if (expired) {
     statusLabel = "Trial expired";
     statusClass = "expired";
+  } else if (paymentPending) {
+    statusLabel = "Payment pending";
+    statusClass = "pending";
+  } else if (paymentRejected) {
+    statusLabel = "Payment rejected";
+    statusClass = "expired";
   } else if (license.status === "pending") {
     statusLabel = "Awaiting activation";
     statusClass = "pending";
   }
+
+  // Restore the latest payment whenever the hotel page loads.
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadPaymentStatus = async () => {
+      if (!hotel.id || !isOwner) return;
+
+      setLoadingPayment(true);
+
+      try {
+        const result = await apiRequest(
+          `/api/license-payment/status?hotel_id=${encodeURIComponent(hotel.id)}`
+        );
+
+        if (cancelled) return;
+
+        setPayment(result.payment || null);
+        setWhatsappUrl(result.whatsapp_url || "");
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err.message || "Unable to retrieve your payment status."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingPayment(false);
+        }
+      }
+    };
+
+    loadPaymentStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hotel.id, isOwner]);
 
   const handleCopyAccount = async () => {
     try {
@@ -108,6 +165,11 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
 
     if (!isOwner) {
       setError("Only the hotel owner can submit licence payments.");
+      return;
+    }
+
+    if (paymentPending) {
+      setError("A payment is already awaiting verification.");
       return;
     }
 
@@ -131,23 +193,54 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
         }
       );
 
-      setPayment(result.payment);
-
-      if (result.whatsapp_url) {
-        setWhatsappUrl(result.whatsapp_url);
-      }
+      setPayment(result.payment || null);
+      setWhatsappUrl(result.whatsapp_url || "");
+      setSenderName("");
+      setBankReference("");
+      setError("");
     } catch (err) {
       setError(err.message || "Payment submission failed.");
+
+      // Recover an existing pending payment if the server
+      // reports that another submission is already awaiting verification.
+      try {
+        const result = await apiRequest(
+          `/api/license-payment/status?hotel_id=${encodeURIComponent(hotel.id)}`
+        );
+
+        setPayment(result.payment || null);
+        setWhatsappUrl(result.whatsapp_url || "");
+      } catch {
+        // Preserve the original submission error.
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
-  const [whatsappUrl, setWhatsappUrl] = useState("");
-
   const handleWhatsApp = () => {
     if (!whatsappUrl) return;
     window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const handleRefreshStatus = async () => {
+    setError("");
+    setLoadingPayment(true);
+
+    try {
+      const result = await apiRequest(
+        `/api/license-payment/status?hotel_id=${encodeURIComponent(hotel.id)}`
+      );
+
+      setPayment(result.payment || null);
+      setWhatsappUrl(result.whatsapp_url || "");
+
+      await refreshWorkspace?.();
+    } catch (err) {
+      setError(err.message || "Unable to refresh payment status.");
+    } finally {
+      setLoadingPayment(false);
+    }
   };
 
   return (
@@ -210,7 +303,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
         </div>
       )}
 
-      {expired && (
+      {expired && !active && (
         <div className="subscription-message warning">
           <AlertTriangle size={19} />
           <span>
@@ -220,10 +313,36 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
         </div>
       )}
 
-      {license.status === "pending" && (
+      {paymentPending && (
         <div className="subscription-message pending">
           <Clock3 size={19} />
-          <span>Your licence is awaiting activation.</span>
+          <span>
+            Your payment has been submitted and is awaiting
+            independent verification by JOMA'S MEDIA.
+          </span>
+        </div>
+      )}
+
+      {paymentRejected && (
+        <div className="subscription-message warning">
+          <XCircle size={19} />
+          <div>
+            <strong>PAYMENT SUBMISSION REJECTED</strong>
+            <p>
+              {payment.verification_notes ||
+                "Please contact JOMA'S MEDIA for clarification."}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {paymentSuccessful && !active && (
+        <div className="subscription-message success">
+          <CheckCircle2 size={19} />
+          <span>
+            Payment verification succeeded. Refresh your workspace
+            information to retrieve the latest licence status.
+          </span>
         </div>
       )}
 
@@ -234,7 +353,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
         <p><CheckCircle2 size={16} /> One-time licence payment</p>
       </div>
 
-      {!active && (
+      {!active && !paymentSuccessful && (
         <div className="subscription-bank-payment">
           <div className="subscription-payment-heading">
             <CreditCard size={20} />
@@ -282,7 +401,14 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
             </div>
           </div>
 
-          {payment ? (
+          {loadingPayment && (
+            <div className="subscription-loading">
+              <RefreshCw className="subscription-spin" size={18} />
+              Retrieving payment status...
+            </div>
+          )}
+
+          {paymentPending ? (
             <div className="subscription-payment-submitted">
               <div className="subscription-submitted-icon">
                 <Clock3 size={25} />
@@ -291,7 +417,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
               <h3>PAYMENT SUBMITTED</h3>
 
               <p>
-                Your transfer details have been submitted successfully.
+                Your transfer details have been saved.
                 Your licence is awaiting verification by JOMA'S MEDIA.
               </p>
 
@@ -309,17 +435,102 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
                 type="button"
                 className="subscription-whatsapp-button"
                 onClick={handleWhatsApp}
+                disabled={!whatsappUrl}
               >
                 <MessageCircle size={19} />
                 CONFIRM PAYMENT ON WHATSAPP
               </button>
 
+              <button
+                type="button"
+                className="subscription-submit-button"
+                onClick={handleRefreshStatus}
+                disabled={loadingPayment}
+              >
+                <RefreshCw size={17} />
+                REFRESH PAYMENT STATUS
+              </button>
+
               <p className="subscription-whatsapp-note">
-                Send your confirmation to JOMA'S MEDIA on WhatsApp.
-                Your licence activates only after payment verification.
+                Your licence activates only after JOMA'S MEDIA
+                independently verifies the actual bank credit.
               </p>
             </div>
-          ) : isOwner ? (
+          ) : paymentRejected ? (
+            isOwner ? (
+              <form
+                className="subscription-payment-form"
+                onSubmit={handlePaymentSubmission}
+              >
+                <div className="subscription-form-heading">
+                  <AlertTriangle size={18} />
+                  <strong>SUBMIT CORRECTED TRANSFER DETAILS</strong>
+                </div>
+
+                <label htmlFor={`sender-${hotel.id}`}>
+                  Account holder / sender name
+                </label>
+
+                <input
+                  id={`sender-${hotel.id}`}
+                  type="text"
+                  value={senderName}
+                  onChange={(event) => setSenderName(event.target.value)}
+                  placeholder="Name used for the transfer"
+                  maxLength={120}
+                  required
+                  disabled={submitting}
+                />
+
+                <label htmlFor={`reference-${hotel.id}`}>
+                  Bank transfer reference
+                </label>
+
+                <input
+                  id={`reference-${hotel.id}`}
+                  type="text"
+                  value={bankReference}
+                  onChange={(event) => setBankReference(event.target.value)}
+                  placeholder="Enter your transfer reference"
+                  maxLength={120}
+                  required
+                  disabled={submitting}
+                />
+
+                {error && (
+                  <div className="subscription-form-error">
+                    <AlertTriangle size={17} />
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="subscription-submit-button"
+                  disabled={submitting}
+                >
+                  {submitting ? (
+                    <>
+                      <RefreshCw className="subscription-spin" size={18} />
+                      SUBMITTING...
+                    </>
+                  ) : (
+                    <>
+                      <Send size={18} />
+                      SUBMIT NEW DETAILS
+                    </>
+                  )}
+                </button>
+              </form>
+            ) : (
+              <div className="subscription-message pending">
+                <LockKeyhole size={19} />
+                <span>
+                  Contact your hotel owner to resolve this payment submission.
+                </span>
+              </div>
+            )
+          ) : isOwner && !loadingPayment ? (
             <form
               className="subscription-payment-form"
               onSubmit={handlePaymentSubmission}
@@ -389,7 +600,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
                 JOMA'S MEDIA must independently verify the bank credit.
               </p>
             </form>
-          ) : (
+          ) : !isOwner ? (
             <div className="subscription-message pending">
               <LockKeyhole size={19} />
               <span>
@@ -397,8 +608,27 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
                 Please contact your hotel owner.
               </span>
             </div>
+          ) : null}
+
+          {error && !paymentPending && (
+            <div className="subscription-form-error">
+              <AlertTriangle size={17} />
+              {error}
+            </div>
           )}
         </div>
+      )}
+
+      {paymentSuccessful && (
+        <button
+          type="button"
+          className="subscription-submit-button"
+          onClick={handleRefreshStatus}
+          disabled={loadingPayment}
+        >
+          <RefreshCw size={17} />
+          REFRESH WORKSPACE LICENCE
+        </button>
       )}
 
       <div className="subscription-payment-notice">
