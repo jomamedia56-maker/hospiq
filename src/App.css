@@ -175,3 +175,52 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.hospiq-home-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 35px 0 15px;
+}
+
+.hospiq-home-button {
+  min-width: 165px;
+  min-height: 49px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 22px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 800;
+  transition: 0.25s ease;
+}
+
+.hospiq-home-button.primary {
+  background: #003bff;
+  color: #ffffff;
+  box-shadow: 0 10px 25px #003bff40;
+}
+
+.hospiq-home-button.secondary {
+  border: 1px solid #ffffff55;
+  background: #ffffff0c;
+  color: #ffffff;
+}
+
+.hospiq-home-button:hover {
+  transform: translateY(-3px);
+}
+
+@media (max-width: 480px) {
+  .hospiq-home-actions {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .hospiq-home-button {
+    width: 100%;
+  }
+}
