@@ -2,18 +2,17 @@
 -- =====================================================
 -- HOSPIQ HOTEL OPERATIONS RPC
 -- Migration: 008
+-- FINAL CORRECTION
 -- Developed by JOMA'S MEDIA
 -- =====================================================
 
+-- Run after migrations 001 through 007.
+-- Financial transaction controls are strengthened
+-- further in Migration 009.
 
--- 1. CORRECT FINANCIAL REQUEST TRANSITIONS
---
--- Allows:
--- pending -> approved
--- pending -> rejected
--- approved -> completed
---
--- The original requester cannot approve their request.
+-- =====================================================
+-- 1. FINANCIAL REQUEST TRANSITION GUARD
+-- =====================================================
 
 create or replace function public.validate_financial_request_transition()
 returns trigger
@@ -21,66 +20,70 @@ language plpgsql
 set search_path = ''
 as $$
 begin
-
   if new.hotel_id is distinct from old.hotel_id
      or new.booking_id is distinct from old.booking_id
      or new.payment_id is distinct from old.payment_id
      or new.request_type is distinct from old.request_type
      or new.requested_amount is distinct from old.requested_amount
      or new.reason is distinct from old.reason
-     or new.requested_by is distinct from old.requested_by then
+     or new.requested_by is distinct from old.requested_by
+     or new.created_at is distinct from old.created_at then
     raise exception 'Original financial request details cannot be changed.';
   end if;
 
-  if new.status is distinct from old.status then
+  if old.status = 'pending' then
 
-    if old.status = 'pending'
-       and new.status in ('approved', 'rejected') then
+    if new.status = 'pending' then
+      if new.reviewed_by is distinct from old.reviewed_by
+         or new.reviewed_at is distinct from old.reviewed_at
+         or new.review_notes is distinct from old.review_notes
+         or new.completed_at is distinct from old.completed_at
+         or new.completion_reference is distinct from old.completion_reference then
+        raise exception 'Pending requests cannot contain review or completion metadata.';
+      end if;
 
+    elsif new.status in ('approved', 'rejected') then
       if new.reviewed_by is null
          or new.reviewed_at is null then
-        raise exception 'A reviewer and review timestamp are required.';
+        raise exception 'Reviewer and review timestamp are required.';
       end if;
 
       if new.reviewed_by = old.requested_by then
         raise exception 'A requester cannot review their own financial request.';
       end if;
 
-    elsif old.status = 'approved'
-       and new.status = 'completed' then
-
-      if new.reviewed_by is distinct from old.reviewed_by
-         or new.reviewed_at is distinct from old.reviewed_at then
-        raise exception 'The original approval details cannot be changed.';
-      end if;
-
-      if new.completed_at is null
-         or new.completion_reference is null
-         or char_length(trim(new.completion_reference)) = 0 then
-        raise exception 'Completion timestamp and reference are required.';
+      if new.completed_at is not null
+         or new.completion_reference is not null then
+        raise exception 'Completion metadata cannot be added during review.';
       end if;
 
     else
-      raise exception 'Invalid financial request status transition.';
+      raise exception 'Invalid financial request transition.';
     end if;
 
-  end if;
+  elsif old.status = 'approved' then
 
-  if old.status <> 'pending'
-     and (
-       new.reviewed_by is distinct from old.reviewed_by
+    if new.status <> 'completed' then
+      raise exception 'Approved requests can only become completed.';
+    end if;
+
+    if new.reviewed_by is distinct from old.reviewed_by
        or new.reviewed_at is distinct from old.reviewed_at
-       or new.review_notes is distinct from old.review_notes
-     ) then
-    raise exception 'Financial review details cannot be changed.';
-  end if;
+       or new.review_notes is distinct from old.review_notes then
+      raise exception 'Approval details cannot be changed during completion.';
+    end if;
 
-  if old.status = 'completed'
-     and (
-       new.completed_at is distinct from old.completed_at
-       or new.completion_reference is distinct from old.completion_reference
-     ) then
-    raise exception 'Completed financial records are immutable.';
+    if new.completed_at is null
+       or new.completion_reference is null
+       or char_length(trim(new.completion_reference)) = 0 then
+      raise exception 'Completion timestamp and reference are required.';
+    end if;
+
+  elsif old.status in ('rejected', 'completed') then
+    raise exception 'Rejected or completed financial requests are immutable.';
+
+  else
+    raise exception 'Unknown financial request state.';
   end if;
 
   return new;
@@ -88,10 +91,9 @@ end;
 $$;
 
 
+-- =====================================================
 -- 2. CREATE GUEST
---
--- Owner, manager and receptionist can register guests.
--- The hotel must have operational access.
+-- =====================================================
 
 create or replace function public.create_hotel_guest(
   p_hotel_id uuid,
@@ -111,16 +113,19 @@ as $$
 declare
   v_guest_id uuid;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
+  end if;
+
+  if p_hotel_id is null then
+    raise exception 'Hotel workspace is required.';
   end if;
 
   if not public.has_hotel_role(
     p_hotel_id,
     array['owner', 'manager', 'receptionist']::text[]
   ) then
-    raise exception 'You are not authorized to register guests for this hotel.';
+    raise exception 'You are not authorized to register guests.';
   end if;
 
   if not public.can_operate_hotel(p_hotel_id) then
@@ -140,6 +145,10 @@ begin
     raise exception 'Email address is too long.';
   end if;
 
+  if p_address is not null and char_length(trim(p_address)) > 500 then
+    raise exception 'Guest address is too long.';
+  end if;
+
   if p_identification_type is not null
      and char_length(trim(p_identification_type)) > 60 then
     raise exception 'Identification type is too long.';
@@ -148,6 +157,10 @@ begin
   if p_identification_number is not null
      and char_length(trim(p_identification_number)) > 120 then
     raise exception 'Identification number is too long.';
+  end if;
+
+  if p_notes is not null and char_length(p_notes) > 2000 then
+    raise exception 'Guest notes are too long.';
   end if;
 
   insert into public.guests (
@@ -177,11 +190,9 @@ end;
 $$;
 
 
--- 3. CREATE BOOKING
---
--- Room availability is locked before booking creation.
--- The exclusion constraint in Migration 004 provides
--- an additional database-level overlap safeguard.
+-- =====================================================
+-- 3. CREATE BOOKING WITH DATABASE-VERIFIED PRICING
+-- =====================================================
 
 create or replace function public.create_hotel_booking(
   p_hotel_id uuid,
@@ -202,21 +213,26 @@ as $$
 declare
   v_booking_id uuid;
   v_room_status text;
+  v_authoritative_rate numeric(12,2);
   v_nights integer;
   v_total numeric(14,2);
-  v_discount numeric(14,2);
   v_booking_reference text;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
+  end if;
+
+  if p_hotel_id is null
+     or p_room_id is null
+     or p_guest_id is null then
+    raise exception 'Hotel, room and guest are required.';
   end if;
 
   if not public.has_hotel_role(
     p_hotel_id,
     array['owner', 'manager', 'receptionist']::text[]
   ) then
-    raise exception 'You are not authorized to create bookings for this hotel.';
+    raise exception 'You are not authorized to create bookings.';
   end if;
 
   if not public.can_operate_hotel(p_hotel_id) then
@@ -230,12 +246,14 @@ begin
   end if;
 
   if p_number_of_guests is null
-     or p_number_of_guests < 1 then
-    raise exception 'At least one guest is required.';
+     or p_number_of_guests < 1
+     or p_number_of_guests > 100 then
+    raise exception 'Number of guests must be between 1 and 100.';
   end if;
 
   if p_nightly_rate is null
-     or p_nightly_rate < 0 then
+     or p_nightly_rate < 0
+     or p_nightly_rate > 9999999999.99 then
     raise exception 'Invalid nightly rate.';
   end if;
 
@@ -244,28 +262,54 @@ begin
     raise exception 'Invalid discount amount.';
   end if;
 
+  if round(p_discount_amount, 2) <> 0 then
+    raise exception 'Discounts must be submitted through the financial approval workflow after booking creation.';
+  end if;
+
   if p_special_requests is not null
      and char_length(p_special_requests) > 2000 then
     raise exception 'Special requests are too long.';
   end if;
 
-  -- Lock the room to serialize booking attempts.
-  select r.status
-  into v_room_status
+  -- Lock the room and retrieve its authoritative price.
+  -- Room override takes priority over category default.
+
+  select
+    r.status,
+    coalesce(r.price_override, rc.default_price)
+  into
+    v_room_status,
+    v_authoritative_rate
   from public.rooms r
+  join public.room_categories rc
+    on rc.id = r.category_id
+   and rc.hotel_id = r.hotel_id
   where r.id = p_room_id
     and r.hotel_id = p_hotel_id
-  for update;
+  for update of r;
 
   if not found then
-    raise exception 'Room not found in this hotel.';
+    raise exception 'Room or room category not found in this hotel.';
   end if;
 
   if v_room_status not in ('available', 'reserved') then
     raise exception 'This room is not available for booking.';
   end if;
 
-  -- Verify the guest belongs to this hotel.
+  if v_authoritative_rate is null
+     or v_authoritative_rate < 0 then
+    raise exception 'The room has no valid configured price.';
+  end if;
+
+  -- Reject client-supplied prices that differ from
+  -- the hotel's actual configured room price.
+
+  if round(p_nightly_rate, 2) is distinct from v_authoritative_rate then
+    raise exception 'Submitted nightly rate does not match the configured room price.';
+  end if;
+
+  -- Confirm guest belongs to the same hotel.
+
   if not exists (
     select 1
     from public.guests g
@@ -275,7 +319,9 @@ begin
     raise exception 'Guest not found in this hotel.';
   end if;
 
-  -- Calculate nights using elapsed 24-hour periods.
+  -- Calculate accommodation nights using elapsed
+  -- 24-hour periods, with a minimum of one night.
+
   v_nights := greatest(
     1,
     ceil(
@@ -285,21 +331,19 @@ begin
   );
 
   v_total := round(
-    p_nightly_rate * v_nights,
+    v_authoritative_rate * v_nights,
     2
   );
 
-  v_discount := round(p_discount_amount, 2);
-
-  if v_discount > v_total then
-    raise exception 'Discount cannot exceed the booking total.';
+  if v_total > 9999999999.99 then
+    raise exception 'Booking total exceeds the permitted amount.';
   end if;
 
   v_booking_reference :=
     'HSP-' ||
     upper(
       substr(
-        replace(gen_random_uuid()::text, '-', ''),
+        replace(pg_catalog.gen_random_uuid()::text, '-', ''),
         1,
         12
       )
@@ -328,9 +372,9 @@ begin
     p_check_in,
     p_expected_check_out,
     p_number_of_guests,
-    p_nightly_rate,
+    v_authoritative_rate,
     v_total,
-    v_discount,
+    0,
     'reserved',
     nullif(trim(p_special_requests), ''),
     auth.uid()
@@ -351,7 +395,9 @@ end;
 $$;
 
 
+-- =====================================================
 -- 4. CHECK IN BOOKING
+-- =====================================================
 
 create or replace function public.check_in_hotel_booking(
   p_hotel_id uuid,
@@ -367,7 +413,6 @@ declare
   v_booking_status text;
   v_room_status text;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
   end if;
@@ -428,13 +473,11 @@ end;
 $$;
 
 
+-- =====================================================
 -- 5. CHECK OUT BOOKING
---
--- Room becomes reserved if another active reservation
--- exists; otherwise it becomes cleaning.
---
--- Financial settlement is deliberately separate.
--- Unpaid checkout requires a financial approval workflow.
+-- =====================================================
+-- Migration 009 replaces this function with the
+-- financial-balance-protected checkout implementation.
 
 create or replace function public.check_out_hotel_booking(
   p_hotel_id uuid,
@@ -448,10 +491,9 @@ as $$
 declare
   v_room_id uuid;
   v_booking_status text;
-  v_next_room_status text;
+  v_room_status text;
   v_checkout_time timestamptz;
 begin
-
   if auth.uid() is null then
     raise exception 'Authentication required.';
   end if;
@@ -482,8 +524,8 @@ begin
     raise exception 'Only checked-in bookings can be checked out.';
   end if;
 
-  select r.id
-  into v_room_id
+  select r.status
+  into v_room_status
   from public.rooms r
   where r.id = v_room_id
     and r.hotel_id = p_hotel_id
@@ -491,6 +533,10 @@ begin
 
   if not found then
     raise exception 'Booking room not found.';
+  end if;
+
+  if v_room_status <> 'occupied' then
+    raise exception 'Booking room is not currently occupied.';
   end if;
 
   v_checkout_time := now();
@@ -510,22 +556,25 @@ begin
       and b.status = 'reserved'
       and b.expected_check_out > v_checkout_time
   ) then
-    v_next_room_status := 'reserved';
+    update public.rooms
+    set status = 'reserved'
+    where id = v_room_id
+      and hotel_id = p_hotel_id;
   else
-    v_next_room_status := 'cleaning';
+    update public.rooms
+    set status = 'cleaning'
+    where id = v_room_id
+      and hotel_id = p_hotel_id;
   end if;
-
-  update public.rooms
-  set status = v_next_room_status
-  where id = v_room_id
-    and hotel_id = p_hotel_id;
 
   return true;
 end;
 $$;
 
 
+-- =====================================================
 -- 6. FUNCTION EXECUTION PERMISSIONS
+-- =====================================================
 
 revoke all on function public.create_hotel_guest(
   uuid, text, text, text, text, text, text, text
@@ -565,4 +614,6 @@ grant execute on function public.check_out_hotel_booking(
 
 -- =====================================================
 -- END OF MIGRATION 008
+-- FINAL CORRECTION
+-- DEVELOPED BY JOMA'S MEDIA
 -- =====================================================
