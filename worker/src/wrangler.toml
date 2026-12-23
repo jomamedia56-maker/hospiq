@@ -1,0 +1,9 @@
+
+name = "hospiq-api"
+main = "src/index.js"
+compatibility_date = "2026-12-23"
+
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://hospiq.pages.dev,https://your-custom-domain.com"
