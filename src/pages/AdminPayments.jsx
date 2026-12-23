@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   ShieldCheck,
@@ -27,12 +27,18 @@ const formatMoney = (amount) =>
     style: "currency",
     currency: "NGN",
     maximumFractionDigits: 0
-  }).format(amount || 0);
+  }).format(Number(amount) || 0);
 
 const formatDate = (value) => {
   if (!value) return "Not available";
 
-  return new Date(value).toLocaleString("en-NG", {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Not available";
+  }
+
+  return date.toLocaleString("en-NG", {
     dateStyle: "medium",
     timeStyle: "short"
   });
@@ -55,7 +61,11 @@ export default function AdminPayments() {
   const [verificationNotes, setVerificationNotes] = useState("");
   const [rejectionReason, setRejectionReason] = useState("");
 
+  const requestSequence = useRef(0);
+
   const loadPayments = useCallback(async (showRefresh = false) => {
+    const requestId = ++requestSequence.current;
+
     if (showRefresh) {
       setRefreshing(true);
     } else {
@@ -69,23 +79,33 @@ export default function AdminPayments() {
         "/api/admin/license-payments"
       );
 
+      if (requestId !== requestSequence.current) return;
+
       setPayments(
         Array.isArray(result.payments)
           ? result.payments
           : []
       );
     } catch (err) {
+      if (requestId !== requestSequence.current) return;
+
       setError(
         err.message || "Unable to load pending payments."
       );
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === requestSequence.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     loadPayments();
+
+    return () => {
+      requestSequence.current += 1;
+    };
   }, [loadPayments]);
 
   const openAction = (payment, type) => {
@@ -199,8 +219,11 @@ export default function AdminPayments() {
   const handleLogout = async () => {
     if (processingId) return;
 
-    await supabase.auth.signOut();
-    window.location.href = "/admin/login";
+    try {
+      await supabase.auth.signOut();
+    } finally {
+      window.location.href = "/admin/login";
+    }
   };
 
   const copyReference = async (reference) => {
@@ -210,19 +233,37 @@ export default function AdminPayments() {
     }
 
     try {
-      await navigator.clipboard.writeText(reference);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(reference);
+      } else {
+        const temporaryInput = document.createElement("textarea");
+
+        temporaryInput.value = reference;
+        temporaryInput.style.position = "fixed";
+        temporaryInput.style.opacity = "0";
+
+        document.body.appendChild(temporaryInput);
+        temporaryInput.select();
+
+        const copied = document.execCommand("copy");
+        temporaryInput.remove();
+
+        if (!copied) {
+          throw new Error("Copy operation failed.");
+        }
+      }
 
       setSuccess("Payment reference copied.");
       setError("");
-
-      setTimeout(() => setSuccess(""), 2500);
     } catch {
-      setError("Unable to copy reference.");
+      setError("Unable to copy reference. Please copy it manually.");
     }
   };
 
   const filteredPayments = payments.filter((payment) => {
-    const query = search.toLowerCase();
+    const query = search.trim().toLowerCase();
+
+    if (!query) return true;
 
     return [
       payment.hotel_name,
@@ -287,7 +328,11 @@ export default function AdminPayments() {
             type="button"
             className="admin-refresh-button"
             onClick={() => loadPayments(true)}
-            disabled={refreshing || loading || Boolean(processingId)}
+            disabled={
+              refreshing ||
+              loading ||
+              Boolean(processingId)
+            }
           >
             <RefreshCw
               size={17}
@@ -417,7 +462,9 @@ export default function AdminPayments() {
                       </div>
 
                       <div>
-                        <h3>{payment.hotel_name}</h3>
+                        <h3>
+                          {payment.hotel_name || "Hotel name unavailable"}
+                        </h3>
 
                         <span>
                           Submitted {formatDate(payment.created_at)}
@@ -440,8 +487,9 @@ export default function AdminPayments() {
                         onClick={() =>
                           copyReference(payment.payment_reference)
                         }
+                        disabled={!payment.payment_reference}
                       >
-                        {payment.payment_reference}
+                        {payment.payment_reference || "Unavailable"}
                         <Copy size={14} />
                       </button>
                     </div>
@@ -456,15 +504,18 @@ export default function AdminPayments() {
                             payment.bank_transfer_reference
                           )
                         }
+                        disabled={!payment.bank_transfer_reference}
                       >
-                        {payment.bank_transfer_reference}
+                        {payment.bank_transfer_reference || "Unavailable"}
                         <Copy size={14} />
                       </button>
                     </div>
 
                     <div>
                       <span>SENDER NAME</span>
-                      <strong>{payment.sender_name}</strong>
+                      <strong>
+                        {payment.sender_name || "Not provided"}
+                      </strong>
                     </div>
 
                     <div>
@@ -557,14 +608,16 @@ export default function AdminPayments() {
 
                 <p>
                   You are about to activate the licence for{" "}
-                  <strong>{selectedPayment.hotel_name}</strong>.
+                  <strong>
+                    {selectedPayment.hotel_name || "this hotel"}
+                  </strong>.
                 </p>
 
                 <div className="admin-modal-payment-summary">
                   <span>TRANSFER REFERENCE</span>
 
                   <strong>
-                    {selectedPayment.bank_transfer_reference}
+                    {selectedPayment.bank_transfer_reference || "Unavailable"}
                   </strong>
 
                   <span>AMOUNT</span>
@@ -608,7 +661,8 @@ export default function AdminPayments() {
                   className="admin-modal-primary"
                   onClick={handleVerify}
                   disabled={
-                    !bankConfirmed || Boolean(processingId)
+                    !bankConfirmed ||
+                    Boolean(processingId)
                   }
                 >
                   {processingId ? (
@@ -636,7 +690,9 @@ export default function AdminPayments() {
                 <p>
                   Provide a clear reason for rejecting this
                   submission from{" "}
-                  <strong>{selectedPayment.hotel_name}</strong>.
+                  <strong>
+                    {selectedPayment.hotel_name || "this hotel"}
+                  </strong>.
                 </p>
 
                 <label className="admin-modal-label">
