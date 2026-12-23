@@ -1,5 +1,5 @@
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
@@ -10,20 +10,25 @@ import {
   ShieldCheck,
   AlertTriangle,
   RefreshCw,
-  Building2
+  Building2,
+  Copy,
+  MessageCircle,
+  Send,
+  LockKeyhole
 } from "lucide-react";
 
 import { useWorkspace } from "../context/WorkspaceContext";
+import { apiRequest } from "../lib/api";
 import "./Subscription.css";
+
+const ACCOUNT_NUMBER = "6100337072";
 
 const formatDate = (value) => {
   if (!value) return "Not available";
 
   const date = new Date(value);
 
-  if (Number.isNaN(date.getTime())) {
-    return "Not available";
-  }
+  if (Number.isNaN(date.getTime())) return "Not available";
 
   return date.toLocaleDateString("en-NG", {
     day: "numeric",
@@ -35,14 +40,23 @@ const formatDate = (value) => {
 const formatMoney = (value) =>
   `₦${Number(value || 100000).toLocaleString("en-NG")}`;
 
-function LicenseCard({ workspace, index }) {
+function LicenseCard({ workspace, index, refreshWorkspace }) {
   const hotel = workspace.hotel || {};
   const license = workspace.license || {};
+
+  const [senderName, setSenderName] = useState("");
+  const [bankReference, setBankReference] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [payment, setPayment] = useState(null);
+  const [copied, setCopied] = useState(false);
 
   const active = license.status === "active";
   const expired =
     license.status === "expired" ||
     license.trial_expired === true;
+
+  const isOwner = workspace.role === "owner";
 
   const trialDays = Number(
     license.trial_days_remaining ?? hotel.trial_days_remaining ?? 0
@@ -54,12 +68,10 @@ function LicenseCard({ workspace, index }) {
     100000;
 
   const trialEnds =
-    license.trial_ends_at ||
-    hotel.trial_ends_at;
+    license.trial_ends_at || hotel.trial_ends_at;
 
   const trialStarted =
-    license.trial_started_at ||
-    hotel.trial_started_at;
+    license.trial_started_at || hotel.trial_started_at;
 
   const progress = Math.max(
     0,
@@ -79,6 +91,64 @@ function LicenseCard({ workspace, index }) {
     statusLabel = "Awaiting activation";
     statusClass = "pending";
   }
+
+  const handleCopyAccount = async () => {
+    try {
+      await navigator.clipboard.writeText(ACCOUNT_NUMBER);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Unable to copy account number. Please copy it manually.");
+    }
+  };
+
+  const handlePaymentSubmission = async (event) => {
+    event.preventDefault();
+    setError("");
+
+    if (!isOwner) {
+      setError("Only the hotel owner can submit licence payments.");
+      return;
+    }
+
+    if (!senderName.trim() || !bankReference.trim()) {
+      setError("Enter the sender's name and bank transfer reference.");
+      return;
+    }
+
+    setSubmitting(true);
+
+    try {
+      const result = await apiRequest(
+        "/api/license-payment/submit",
+        {
+          method: "POST",
+          body: {
+            hotel_id: hotel.id,
+            sender_name: senderName.trim(),
+            bank_transfer_reference: bankReference.trim()
+          }
+        }
+      );
+
+      setPayment(result.payment);
+
+      if (result.whatsapp_url) {
+        setWhatsappUrl(result.whatsapp_url);
+      }
+    } catch (err) {
+      setError(err.message || "Payment submission failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const [whatsappUrl, setWhatsappUrl] = useState("");
+
+  const handleWhatsApp = () => {
+    if (!whatsappUrl) return;
+    window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+  };
 
   return (
     <motion.article
@@ -123,9 +193,7 @@ function LicenseCard({ workspace, index }) {
           </div>
 
           <div className="subscription-progress">
-            <div
-              style={{ width: `${progress}%` }}
-            />
+            <div style={{ width: `${progress}%` }} />
           </div>
 
           <div className="subscription-dates">
@@ -138,9 +206,7 @@ function LicenseCard({ workspace, index }) {
       {active && (
         <div className="subscription-message success">
           <CheckCircle2 size={19} />
-          <span>
-            Your hotel workspace licence is active.
-          </span>
+          <span>Your hotel workspace licence is active.</span>
         </div>
       )}
 
@@ -157,9 +223,7 @@ function LicenseCard({ workspace, index }) {
       {license.status === "pending" && (
         <div className="subscription-message pending">
           <Clock3 size={19} />
-          <span>
-            Your licence is awaiting activation.
-          </span>
+          <span>Your licence is awaiting activation.</span>
         </div>
       )}
 
@@ -171,17 +235,183 @@ function LicenseCard({ workspace, index }) {
       </div>
 
       {!active && (
-        <div className="subscription-payment-notice">
-          <CreditCard size={18} />
-          <div>
-            <strong>Flutterwave activation</strong>
-            <p>
-              Secure licence payment will be available after payment
-              verification is connected.
-            </p>
+        <div className="subscription-bank-payment">
+          <div className="subscription-payment-heading">
+            <CreditCard size={20} />
+            <div>
+              <strong>PAY BY BANK TRANSFER</strong>
+              <p>Transfer the exact licence fee to the account below.</p>
+            </div>
           </div>
+
+          <div className="subscription-bank-details">
+            <div>
+              <span>Bank</span>
+              <strong>OPay</strong>
+            </div>
+
+            <div>
+              <span>Account name</span>
+              <strong>JOMAS MEDIA</strong>
+            </div>
+
+            <div>
+              <span>Account number</span>
+              <div className="subscription-account-number">
+                <strong>{ACCOUNT_NUMBER}</strong>
+                <button
+                  type="button"
+                  onClick={handleCopyAccount}
+                  aria-label="Copy account number"
+                >
+                  {copied ? (
+                    <CheckCircle2 size={17} />
+                  ) : (
+                    <Copy size={17} />
+                  )}
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <span>Amount to transfer</span>
+              <strong className="subscription-transfer-amount">
+                {formatMoney(amount)}
+              </strong>
+            </div>
+          </div>
+
+          {payment ? (
+            <div className="subscription-payment-submitted">
+              <div className="subscription-submitted-icon">
+                <Clock3 size={25} />
+              </div>
+
+              <h3>PAYMENT SUBMITTED</h3>
+
+              <p>
+                Your transfer details have been submitted successfully.
+                Your licence is awaiting verification by JOMA'S MEDIA.
+              </p>
+
+              <div className="subscription-reference">
+                <span>HOSPIQ payment reference</span>
+                <strong>{payment.payment_reference}</strong>
+              </div>
+
+              <div className="subscription-reference">
+                <span>Bank transfer reference</span>
+                <strong>{payment.bank_transfer_reference}</strong>
+              </div>
+
+              <button
+                type="button"
+                className="subscription-whatsapp-button"
+                onClick={handleWhatsApp}
+              >
+                <MessageCircle size={19} />
+                CONFIRM PAYMENT ON WHATSAPP
+              </button>
+
+              <p className="subscription-whatsapp-note">
+                Send your confirmation to JOMA'S MEDIA on WhatsApp.
+                Your licence activates only after payment verification.
+              </p>
+            </div>
+          ) : isOwner ? (
+            <form
+              className="subscription-payment-form"
+              onSubmit={handlePaymentSubmission}
+            >
+              <div className="subscription-form-heading">
+                <LockKeyhole size={18} />
+                <strong>SUBMIT YOUR TRANSFER DETAILS</strong>
+              </div>
+
+              <label htmlFor={`sender-${hotel.id}`}>
+                Account holder / sender name
+              </label>
+
+              <input
+                id={`sender-${hotel.id}`}
+                type="text"
+                value={senderName}
+                onChange={(event) => setSenderName(event.target.value)}
+                placeholder="Name used for the transfer"
+                maxLength={120}
+                required
+                disabled={submitting}
+              />
+
+              <label htmlFor={`reference-${hotel.id}`}>
+                Bank transfer reference
+              </label>
+
+              <input
+                id={`reference-${hotel.id}`}
+                type="text"
+                value={bankReference}
+                onChange={(event) => setBankReference(event.target.value)}
+                placeholder="Enter your transfer reference"
+                maxLength={120}
+                required
+                disabled={submitting}
+              />
+
+              {error && (
+                <div className="subscription-form-error">
+                  <AlertTriangle size={17} />
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="subscription-submit-button"
+                disabled={submitting}
+              >
+                {submitting ? (
+                  <>
+                    <RefreshCw className="subscription-spin" size={18} />
+                    SUBMITTING PAYMENT...
+                  </>
+                ) : (
+                  <>
+                    <Send size={18} />
+                    SUBMIT TRANSFER DETAILS
+                  </>
+                )}
+              </button>
+
+              <p className="subscription-security-note">
+                Submitting details does not activate your licence.
+                JOMA'S MEDIA must independently verify the bank credit.
+              </p>
+            </form>
+          ) : (
+            <div className="subscription-message pending">
+              <LockKeyhole size={19} />
+              <span>
+                Only the hotel owner can submit licence payment details.
+                Please contact your hotel owner.
+              </span>
+            </div>
+          )}
         </div>
       )}
+
+      <div className="subscription-payment-notice">
+        <ShieldCheck size={18} />
+        <div>
+          <strong>PAYMENT SECURITY</strong>
+          <p>
+            HOSPIQ licences are activated only after JOMA'S MEDIA
+            independently confirms the actual bank credit. A transfer
+            receipt or WhatsApp message alone is not payment verification.
+          </p>
+        </div>
+      </div>
     </motion.article>
   );
 }
@@ -237,9 +467,7 @@ export default function Subscription() {
           <div className="subscription-error">
             <AlertTriangle size={20} />
             <span>{error}</span>
-            <button onClick={refreshWorkspace}>
-              Try again
-            </button>
+            <button onClick={refreshWorkspace}>Try again</button>
           </div>
         )}
 
@@ -266,6 +494,7 @@ export default function Subscription() {
                 key={workspace.membership_id || workspace.hotel?.id}
                 workspace={workspace}
                 index={index}
+                refreshWorkspace={refreshWorkspace}
               />
             ))}
           </div>
