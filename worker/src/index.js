@@ -459,6 +459,100 @@ async function submitLicensePayment(request, env, cors) {
 }
 
 // =====================================================
+// GET LICENCE PAYMENT STATUS
+// =====================================================
+
+async function getLicensePaymentStatus(request, env, cors) {
+  const auth = await requireUser(request, env, cors);
+  if (auth.error) return auth.error;
+
+  const url = new URL(request.url);
+  const hotelId = cleanText(url.searchParams.get("hotel_id"), 50);
+
+  if (!/^[0-9a-f-]{36}$/i.test(hotelId)) {
+    return json({ error: "A valid hotel workspace is required." }, 400, cors);
+  }
+
+  const membershipQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    user_id: `eq.${auth.user.id}`,
+    status: "eq.active",
+    role: "eq.owner",
+    select: "id"
+  });
+
+  const memberships = await supabaseAdminRequest(
+    env,
+    `hotel_memberships?${membershipQuery}`
+  );
+
+  if (!Array.isArray(memberships) || !memberships.length) {
+    return json({
+      error: "Only the active hotel owner can view licence payment details."
+    }, 403, cors);
+  }
+
+  const paymentQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    select: "id,hotel_id,payment_reference,bank_transfer_reference,sender_name,amount_ngn,currency,payment_status,created_at,verified_at,verification_notes",
+    order: "created_at.desc",
+    limit: "1"
+  });
+
+  const payments = await supabaseAdminRequest(
+    env,
+    `hotel_license_payments?${paymentQuery}`
+  );
+
+  const payment = payments?.[0] || null;
+
+  if (!payment) {
+    return json({
+      success: true,
+      payment: null,
+      whatsapp_url: null,
+      message: "No licence payment has been submitted for this hotel."
+    }, 200, cors);
+  }
+
+  let whatsappUrl = null;
+
+  if (payment.payment_status === "pending") {
+    const hotelQuery = new URLSearchParams({
+      id: `eq.${hotelId}`,
+      select: "hotel_name"
+    });
+
+    const hotels = await supabaseAdminRequest(
+      env,
+      `hotels?${hotelQuery}`
+    );
+
+    const hotelName = hotels?.[0]?.hotel_name || "HOSPIQ Hotel";
+
+    const message = [
+      "Hello JOMA'S MEDIA, I am following up on my HOSPIQ licence payment.",
+      "",
+      `Hotel: ${hotelName}`,
+      `Payment reference: ${payment.payment_reference}`,
+      `Bank transfer reference: ${payment.bank_transfer_reference}`,
+      "Amount: NGN 100,000",
+      "",
+      "Please verify my payment and activate my HOSPIQ licence."
+    ].join("\n");
+
+    whatsappUrl =
+      `https://wa.me/2349112825112?text=${encodeURIComponent(message)}`;
+  }
+
+  return json({
+    success: true,
+    payment,
+    whatsapp_url: whatsappUrl
+  }, 200, cors);
+}
+
+// =====================================================
 // SUPER ADMIN: VIEW PENDING PAYMENTS
 // =====================================================
 
@@ -761,6 +855,13 @@ export default {
         request.method === "POST"
       ) {
         return await submitLicensePayment(request, env, cors);
+      }
+
+      if (
+        url.pathname === "/api/license-payment/status" &&
+        request.method === "GET"
+      ) {
+        return await getLicensePaymentStatus(request, env, cors);
       }
 
       if (
