@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState
 } from "react";
 
@@ -19,12 +20,16 @@ export function WorkspaceProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const requestVersion = useRef(0);
+
   const refreshWorkspace = useCallback(async () => {
+    const requestId = ++requestVersion.current;
+
     if (!user) {
       setWorkspaceResponse(null);
       setError("");
       setLoading(false);
-      return;
+      return null;
     }
 
     setLoading(true);
@@ -32,16 +37,31 @@ export function WorkspaceProvider({ children }) {
 
     try {
       const result = await getMyWorkspace();
+
+      if (requestId !== requestVersion.current) {
+        return null;
+      }
+
       setWorkspaceResponse(result);
+
       return result;
     } catch (err) {
+      if (requestId !== requestVersion.current) {
+        return null;
+      }
+
       setWorkspaceResponse(null);
+
       setError(
-        err.message || "Unable to load your hotel workspace."
+        err.message ||
+        "Unable to load your hotel workspace."
       );
+
       throw err;
     } finally {
-      setLoading(false);
+      if (requestId === requestVersion.current) {
+        setLoading(false);
+      }
     }
   }, [user?.id]);
 
@@ -49,14 +69,23 @@ export function WorkspaceProvider({ children }) {
     if (authLoading) return;
 
     if (!user) {
+      requestVersion.current += 1;
+
       setWorkspaceResponse(null);
       setError("");
       setLoading(false);
+
       return;
     }
 
     refreshWorkspace().catch(() => {});
-  }, [user, authLoading, refreshWorkspace]);
+  }, [user?.id, authLoading, refreshWorkspace]);
+
+  useEffect(() => {
+    return () => {
+      requestVersion.current += 1;
+    };
+  }, []);
 
   return (
     <WorkspaceContext.Provider
