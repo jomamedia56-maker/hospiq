@@ -51,6 +51,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
   const [loadingPayment, setLoadingPayment] = useState(false);
   const [error, setError] = useState("");
   const [payment, setPayment] = useState(null);
+  const [customerMessage, setCustomerMessage] = useState("");
   const [whatsappUrl, setWhatsappUrl] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -97,21 +98,27 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
   if (active || paymentSuccessful) {
     statusLabel = "Licensed";
     statusClass = "active";
-  } else if (expired) {
-    statusLabel = "Trial expired";
-    statusClass = "expired";
   } else if (paymentPending) {
     statusLabel = "Payment pending";
     statusClass = "pending";
   } else if (paymentRejected) {
     statusLabel = "Payment rejected";
     statusClass = "expired";
+  } else if (expired) {
+    statusLabel = "Trial expired";
+    statusClass = "expired";
   } else if (license.status === "pending") {
     statusLabel = "Awaiting activation";
     statusClass = "pending";
   }
 
-  // Restore the latest payment whenever the hotel page loads.
+  const updatePaymentState = (result) => {
+    setPayment(result.payment || null);
+    setWhatsappUrl(result.whatsapp_url || "");
+    setCustomerMessage(result.customer_message || "");
+  };
+
+  // Restore payment status when the workspace loads.
   useEffect(() => {
     let cancelled = false;
 
@@ -127,8 +134,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
 
         if (cancelled) return;
 
-        setPayment(result.payment || null);
-        setWhatsappUrl(result.whatsapp_url || "");
+        updatePaymentState(result);
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -155,7 +161,9 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      setError("Unable to copy account number. Please copy it manually.");
+      setError(
+        "Unable to copy account number. Please copy it manually."
+      );
     }
   };
 
@@ -174,7 +182,9 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
     }
 
     if (!senderName.trim() || !bankReference.trim()) {
-      setError("Enter the sender's name and bank transfer reference.");
+      setError(
+        "Enter the sender's name and bank transfer reference."
+      );
       return;
     }
 
@@ -195,23 +205,25 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
 
       setPayment(result.payment || null);
       setWhatsappUrl(result.whatsapp_url || "");
+      setCustomerMessage(
+        "Your payment submission has been received and is awaiting independent verification."
+      );
+
       setSenderName("");
       setBankReference("");
       setError("");
     } catch (err) {
       setError(err.message || "Payment submission failed.");
 
-      // Recover an existing pending payment if the server
-      // reports that another submission is already awaiting verification.
+      // Recover an existing pending payment if one already exists.
       try {
         const result = await apiRequest(
           `/api/license-payment/status?hotel_id=${encodeURIComponent(hotel.id)}`
         );
 
-        setPayment(result.payment || null);
-        setWhatsappUrl(result.whatsapp_url || "");
+        updatePaymentState(result);
       } catch {
-        // Preserve the original submission error.
+        // Keep the original submission error.
       }
     } finally {
       setSubmitting(false);
@@ -220,10 +232,17 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
 
   const handleWhatsApp = () => {
     if (!whatsappUrl) return;
-    window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+
+    window.open(
+      whatsappUrl,
+      "_blank",
+      "noopener,noreferrer"
+    );
   };
 
   const handleRefreshStatus = async () => {
+    if (!hotel.id || loadingPayment) return;
+
     setError("");
     setLoadingPayment(true);
 
@@ -232,16 +251,93 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
         `/api/license-payment/status?hotel_id=${encodeURIComponent(hotel.id)}`
       );
 
-      setPayment(result.payment || null);
-      setWhatsappUrl(result.whatsapp_url || "");
+      updatePaymentState(result);
 
       await refreshWorkspace?.();
     } catch (err) {
-      setError(err.message || "Unable to refresh payment status.");
+      setError(
+        err.message || "Unable to refresh payment status."
+      );
     } finally {
       setLoadingPayment(false);
     }
   };
+
+  const renderPaymentForm = (rejected = false) => (
+    <form
+      className="subscription-payment-form"
+      onSubmit={handlePaymentSubmission}
+    >
+      <div className="subscription-form-heading">
+        {rejected ? (
+          <AlertTriangle size={18} />
+        ) : (
+          <LockKeyhole size={18} />
+        )}
+
+        <strong>
+          {rejected
+            ? "SUBMIT NEW TRANSFER DETAILS"
+            : "SUBMIT YOUR TRANSFER DETAILS"}
+        </strong>
+      </div>
+
+      <label htmlFor={`sender-${hotel.id}`}>
+        Account holder / sender name
+      </label>
+
+      <input
+        id={`sender-${hotel.id}`}
+        type="text"
+        value={senderName}
+        onChange={(event) => setSenderName(event.target.value)}
+        placeholder="Name used for the transfer"
+        maxLength={120}
+        required
+        disabled={submitting}
+      />
+
+      <label htmlFor={`reference-${hotel.id}`}>
+        Bank transfer reference
+      </label>
+
+      <input
+        id={`reference-${hotel.id}`}
+        type="text"
+        value={bankReference}
+        onChange={(event) => setBankReference(event.target.value)}
+        placeholder="Enter your transfer reference"
+        maxLength={120}
+        required
+        disabled={submitting}
+      />
+
+      <button
+        type="submit"
+        className="subscription-submit-button"
+        disabled={submitting}
+      >
+        {submitting ? (
+          <>
+            <RefreshCw className="subscription-spin" size={18} />
+            SUBMITTING...
+          </>
+        ) : (
+          <>
+            <Send size={18} />
+            {rejected
+              ? "SUBMIT NEW DETAILS"
+              : "SUBMIT TRANSFER DETAILS"}
+          </>
+        )}
+      </button>
+
+      <p className="subscription-security-note">
+        Submitting details does not activate your licence.
+        JOMA'S MEDIA must independently verify the actual bank credit.
+      </p>
+    </form>
+  );
 
   return (
     <motion.article
@@ -269,7 +365,9 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
       <div className="subscription-price">
         <span>One-time software licence</span>
         <strong>{formatMoney(amount)}</strong>
-        <small>Per hotel workspace. Not a recurring subscription.</small>
+        <small>
+          Per hotel workspace. Not a recurring subscription.
+        </small>
       </div>
 
       {!active && !expired && license.status === "trialing" && (
@@ -329,8 +427,8 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
           <div>
             <strong>PAYMENT SUBMISSION REJECTED</strong>
             <p>
-              {payment.verification_notes ||
-                "Please contact JOMA'S MEDIA for clarification."}
+              {customerMessage ||
+                "Your payment submission was not approved. Please contact JOMA'S MEDIA for clarification."}
             </p>
           </div>
         </div>
@@ -359,7 +457,9 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
             <CreditCard size={20} />
             <div>
               <strong>PAY BY BANK TRANSFER</strong>
-              <p>Transfer the exact licence fee to the account below.</p>
+              <p>
+                Transfer the exact licence fee to the account below.
+              </p>
             </div>
           </div>
 
@@ -378,6 +478,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
               <span>Account number</span>
               <div className="subscription-account-number">
                 <strong>{ACCOUNT_NUMBER}</strong>
+
                 <button
                   type="button"
                   onClick={handleCopyAccount}
@@ -388,6 +489,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
                   ) : (
                     <Copy size={17} />
                   )}
+
                   {copied ? "Copied" : "Copy"}
                 </button>
               </div>
@@ -403,7 +505,10 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
 
           {loadingPayment && (
             <div className="subscription-loading">
-              <RefreshCw className="subscription-spin" size={18} />
+              <RefreshCw
+                className="subscription-spin"
+                size={18}
+              />
               Retrieving payment status...
             </div>
           )}
@@ -458,70 +563,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
             </div>
           ) : paymentRejected ? (
             isOwner ? (
-              <form
-                className="subscription-payment-form"
-                onSubmit={handlePaymentSubmission}
-              >
-                <div className="subscription-form-heading">
-                  <AlertTriangle size={18} />
-                  <strong>SUBMIT CORRECTED TRANSFER DETAILS</strong>
-                </div>
-
-                <label htmlFor={`sender-${hotel.id}`}>
-                  Account holder / sender name
-                </label>
-
-                <input
-                  id={`sender-${hotel.id}`}
-                  type="text"
-                  value={senderName}
-                  onChange={(event) => setSenderName(event.target.value)}
-                  placeholder="Name used for the transfer"
-                  maxLength={120}
-                  required
-                  disabled={submitting}
-                />
-
-                <label htmlFor={`reference-${hotel.id}`}>
-                  Bank transfer reference
-                </label>
-
-                <input
-                  id={`reference-${hotel.id}`}
-                  type="text"
-                  value={bankReference}
-                  onChange={(event) => setBankReference(event.target.value)}
-                  placeholder="Enter your transfer reference"
-                  maxLength={120}
-                  required
-                  disabled={submitting}
-                />
-
-                {error && (
-                  <div className="subscription-form-error">
-                    <AlertTriangle size={17} />
-                    {error}
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  className="subscription-submit-button"
-                  disabled={submitting}
-                >
-                  {submitting ? (
-                    <>
-                      <RefreshCw className="subscription-spin" size={18} />
-                      SUBMITTING...
-                    </>
-                  ) : (
-                    <>
-                      <Send size={18} />
-                      SUBMIT NEW DETAILS
-                    </>
-                  )}
-                </button>
-              </form>
+              renderPaymentForm(true)
             ) : (
               <div className="subscription-message pending">
                 <LockKeyhole size={19} />
@@ -531,75 +573,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
               </div>
             )
           ) : isOwner && !loadingPayment ? (
-            <form
-              className="subscription-payment-form"
-              onSubmit={handlePaymentSubmission}
-            >
-              <div className="subscription-form-heading">
-                <LockKeyhole size={18} />
-                <strong>SUBMIT YOUR TRANSFER DETAILS</strong>
-              </div>
-
-              <label htmlFor={`sender-${hotel.id}`}>
-                Account holder / sender name
-              </label>
-
-              <input
-                id={`sender-${hotel.id}`}
-                type="text"
-                value={senderName}
-                onChange={(event) => setSenderName(event.target.value)}
-                placeholder="Name used for the transfer"
-                maxLength={120}
-                required
-                disabled={submitting}
-              />
-
-              <label htmlFor={`reference-${hotel.id}`}>
-                Bank transfer reference
-              </label>
-
-              <input
-                id={`reference-${hotel.id}`}
-                type="text"
-                value={bankReference}
-                onChange={(event) => setBankReference(event.target.value)}
-                placeholder="Enter your transfer reference"
-                maxLength={120}
-                required
-                disabled={submitting}
-              />
-
-              {error && (
-                <div className="subscription-form-error">
-                  <AlertTriangle size={17} />
-                  {error}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                className="subscription-submit-button"
-                disabled={submitting}
-              >
-                {submitting ? (
-                  <>
-                    <RefreshCw className="subscription-spin" size={18} />
-                    SUBMITTING PAYMENT...
-                  </>
-                ) : (
-                  <>
-                    <Send size={18} />
-                    SUBMIT TRANSFER DETAILS
-                  </>
-                )}
-              </button>
-
-              <p className="subscription-security-note">
-                Submitting details does not activate your licence.
-                JOMA'S MEDIA must independently verify the bank credit.
-              </p>
-            </form>
+            renderPaymentForm(false)
           ) : !isOwner ? (
             <div className="subscription-message pending">
               <LockKeyhole size={19} />
@@ -610,7 +584,7 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
             </div>
           ) : null}
 
-          {error && !paymentPending && (
+          {error && (
             <div className="subscription-form-error">
               <AlertTriangle size={17} />
               {error}
@@ -688,7 +662,10 @@ export default function Subscription() {
 
         {loading && (
           <div className="subscription-loading">
-            <RefreshCw className="subscription-spin" size={22} />
+            <RefreshCw
+              className="subscription-spin"
+              size={22}
+            />
             Loading your workspace information...
           </div>
         )}
@@ -697,7 +674,9 @@ export default function Subscription() {
           <div className="subscription-error">
             <AlertTriangle size={20} />
             <span>{error}</span>
-            <button onClick={refreshWorkspace}>Try again</button>
+            <button onClick={refreshWorkspace}>
+              Try again
+            </button>
           </div>
         )}
 
