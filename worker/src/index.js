@@ -11,6 +11,7 @@ const json = (data, status = 200, headers = {}) =>
 
 function getCorsHeaders(request, env) {
   const origin = request.headers.get("Origin");
+
   const allowedOrigins = (env.ALLOWED_ORIGINS || "")
     .split(",")
     .map(value => value.trim())
@@ -28,24 +29,27 @@ function getCorsHeaders(request, env) {
   };
 }
 
-function requireEnvironment(env) {
-  return [
-    "SUPABASE_URL",
-    "SUPABASE_ANON_KEY",
-    "SUPABASE_SERVICE_ROLE_KEY"
-  ].filter(key => !env[key]);
+function missingEnvironment(env, keys) {
+  return keys.filter(key => !env[key]);
+}
+
+function getSupabaseUrl(env) {
+  return env.SUPABASE_URL.replace(/\/$/, "");
 }
 
 async function authenticate(request, env) {
   const authorization = request.headers.get("Authorization");
 
-  if (!authorization?.startsWith("Bearer ")) return null;
+  if (!authorization?.startsWith("Bearer ")) {
+    return null;
+  }
 
   const token = authorization.slice(7);
+
   if (!token) return null;
 
   const response = await fetch(
-    `${env.SUPABASE_URL.replace(/\/$/, "")}/auth/v1/user`,
+    `${getSupabaseUrl(env)}/auth/v1/user`,
     {
       headers: {
         apikey: env.SUPABASE_ANON_KEY,
@@ -63,7 +67,7 @@ async function authenticate(request, env) {
 
 async function supabaseAdminRequest(env, path) {
   const response = await fetch(
-    `${env.SUPABASE_URL.replace(/\/$/, "")}/rest/v1/${path}`,
+    `${getSupabaseUrl(env)}/rest/v1/${path}`,
     {
       headers: {
         apikey: env.SUPABASE_SERVICE_ROLE_KEY,
@@ -74,10 +78,62 @@ async function supabaseAdminRequest(env, path) {
   );
 
   if (!response.ok) {
-    throw new Error("Database request failed.");
+    throw new Error(
+      `Supabase database request failed: ${response.status}`
+    );
   }
 
   return response.json();
+}
+
+function getLicenseState(hotel) {
+  const now = Date.now();
+
+  const trialEnd = hotel.trial_ends_at
+    ? new Date(hotel.trial_ends_at).getTime()
+    : null;
+
+  const trialValid =
+    hotel.license_status === "trialing" &&
+    Number.isFinite(trialEnd) &&
+    trialEnd > now;
+
+  const activeLicense =
+    hotel.license_status === "active";
+
+  const trialExpired =
+    hotel.license_status === "trialing" &&
+    Number.isFinite(trialEnd) &&
+    trialEnd <= now;
+
+  const remainingMilliseconds =
+    trialValid ? trialEnd - now : 0;
+
+  const remainingDays = trialValid
+    ? Math.ceil(
+        remainingMilliseconds / (1000 * 60 * 60 * 24)
+      )
+    : 0;
+
+  let status = hotel.license_status;
+
+  if (trialExpired) {
+    status = "expired";
+  }
+
+  return {
+    status,
+    original_status: hotel.license_status,
+    trial_started_at: hotel.trial_started_at || null,
+    trial_ends_at: hotel.trial_ends_at || null,
+    trial_days_remaining: remainingDays,
+    trial_expired: trialExpired,
+    license_amount_ngn: Number(
+      hotel.license_amount_ngn || 100000
+    ),
+    operational_access: trialValid || activeLicense,
+    payment_required: !activeLicense && !trialValid
+  };
 }
 
 async function getUserWorkspaces(user, env) {
@@ -92,13 +148,15 @@ async function getUserWorkspaces(user, env) {
     `hotel_memberships?${membershipQuery}`
   );
 
-  if (!memberships.length) return [];
+  if (!Array.isArray(memberships) || !memberships.length) {
+    return [];
+  }
 
   const hotelIds = memberships.map(item => item.hotel_id);
 
   const hotelQuery = new URLSearchParams({
     id: `in.(${hotelIds.join(",")})`,
-    select: "id,hotel_name,license_status,trial_ends_at,license_amount_ngn"
+    select: "id,hotel_name,license_status,trial_started_at,trial_ends_at,license_amount_ngn"
   });
 
   const hotels = await supabaseAdminRequest(
@@ -106,13 +164,42 @@ async function getUserWorkspaces(user, env) {
     `hotels?${hotelQuery}`
   );
 
-  return memberships.map(membership => ({
-    membership_id: membership.id,
-    role: membership.role,
-    hotel: hotels.find(
-      hotel => hotel.id === membership.hotel_id
-    ) || null
-  }));
+  if (!Array.isArray(hotels)) {
+    throw new Error("Invalid hotel response.");
+  }
+
+  return memberships
+    .map(membership => {
+      const hotel = hotels.find(
+        item => item.id === membership.hotel_id
+      );
+
+      if (!hotel) return null;
+
+      const license = getLicenseState(hotel);
+
+      return {
+        membership_id: membership.id,
+        role: membership.role,
+        membership_status: membership.status,
+
+        hotel: {
+          id: hotel.id,
+          hotel_name: hotel.hotel_name,
+          license_status: license.status,
+          trial_started_at: license.trial_started_at,
+          trial_ends_at: license.trial_ends_at,
+          trial_days_remaining: license.trial_days_remaining,
+          trial_expired: license.trial_expired,
+          license_amount_ngn: license.license_amount_ngn,
+          operational_access: license.operational_access,
+          payment_required: license.payment_required
+        },
+
+        license
+      };
+    })
+    .filter(Boolean);
 }
 
 function cleanText(value, maxLength = 150) {
@@ -126,7 +213,9 @@ async function registerHotel(request, env, cors) {
   try {
     body = await request.json();
   } catch {
-    return json({ error: "Invalid request data." }, 400, cors);
+    return json({
+      error: "Invalid request data."
+    }, 400, cors);
   }
 
   const fullName = cleanText(body.full_name, 100);
@@ -137,6 +226,7 @@ async function registerHotel(request, env, cors) {
   const city = cleanText(body.city, 100);
   const state = cleanText(body.state, 100);
   const country = cleanText(body.country, 100);
+
   const password = typeof body.password === "string"
     ? body.password
     : "";
@@ -158,7 +248,9 @@ async function registerHotel(request, env, cors) {
   }
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return json({ error: "Enter a valid email address." }, 400, cors);
+    return json({
+      error: "Enter a valid email address."
+    }, 400, cors);
   }
 
   if (password.length < 12) {
@@ -174,7 +266,7 @@ async function registerHotel(request, env, cors) {
   }
 
   const signupUrl = new URL(
-    `${env.SUPABASE_URL.replace(/\/$/, "")}/auth/v1/signup`
+    `${getSupabaseUrl(env)}/auth/v1/signup`
   );
 
   if (env.APP_URL) {
@@ -184,33 +276,39 @@ async function registerHotel(request, env, cors) {
     );
   }
 
-  const signupResponse = await fetch(signupUrl.toString(), {
-    method: "POST",
-    headers: {
-      apikey: env.SUPABASE_ANON_KEY,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      email,
-      password,
-      data: {
-        full_name: fullName,
-        hotel_name: hotelName,
-        phone,
-        address,
-        city,
-        state,
-        country,
-        authority_confirmed: true
-      }
-    })
-  });
+  const signupResponse = await fetch(
+    signupUrl.toString(),
+    {
+      method: "POST",
+      headers: {
+        apikey: env.SUPABASE_ANON_KEY,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        email,
+        password,
+        data: {
+          full_name: fullName,
+          hotel_name: hotelName,
+          phone,
+          address,
+          city,
+          state,
+          country,
+          authority_confirmed: true
+        }
+      })
+    }
+  );
 
   const result = await signupResponse.json().catch(() => ({}));
 
   if (!signupResponse.ok) {
     return json({
-      error: "Registration could not be completed. Check your details and try again."
+      error:
+        result.msg ||
+        result.message ||
+        "Registration could not be completed. Check your details and try again."
     }, 400, cors);
   }
 
@@ -227,25 +325,25 @@ export default {
     const cors = getCorsHeaders(request, env);
 
     if (!cors) {
-      return json({ error: "Origin not allowed." }, 403);
+      return json({
+        error: "Origin not allowed."
+      }, 403);
     }
 
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: cors });
-    }
-
-    const missing = requireEnvironment(env);
-
-    if (missing.length) {
-      return json({
-        error: "Backend configuration is incomplete."
-      }, 503, cors);
+      return new Response(null, {
+        status: 204,
+        headers: cors
+      });
     }
 
     const url = new URL(request.url);
 
     try {
-      if (url.pathname === "/api/health" && request.method === "GET") {
+      if (
+        url.pathname === "/api/health" &&
+        request.method === "GET"
+      ) {
         return json({
           success: true,
           service: "HOSPIQ API",
@@ -253,11 +351,40 @@ export default {
         }, 200, cors);
       }
 
-      if (url.pathname === "/api/register" && request.method === "POST") {
+      if (
+        url.pathname === "/api/register" &&
+        request.method === "POST"
+      ) {
+        const missing = missingEnvironment(env, [
+          "SUPABASE_URL",
+          "SUPABASE_ANON_KEY"
+        ]);
+
+        if (missing.length) {
+          return json({
+            error: "Registration service is not configured."
+          }, 503, cors);
+        }
+
         return await registerHotel(request, env, cors);
       }
 
-      if (url.pathname === "/api/me" && request.method === "GET") {
+      if (
+        url.pathname === "/api/me" &&
+        request.method === "GET"
+      ) {
+        const missing = missingEnvironment(env, [
+          "SUPABASE_URL",
+          "SUPABASE_ANON_KEY",
+          "SUPABASE_SERVICE_ROLE_KEY"
+        ]);
+
+        if (missing.length) {
+          return json({
+            error: "Workspace service is not configured."
+          }, 503, cors);
+        }
+
         const user = await authenticate(request, env);
 
         if (!user) {
@@ -270,11 +397,32 @@ export default {
 
         return json({
           success: true,
+
           user: {
             id: user.id,
             email: user.email
           },
-          workspaces
+
+          workspace_count: workspaces.length,
+
+          workspaces,
+
+          // Convenience fields for accounts with one workspace.
+          hotel: workspaces.length === 1
+            ? workspaces[0].hotel
+            : null,
+
+          membership: workspaces.length === 1
+            ? {
+                id: workspaces[0].membership_id,
+                role: workspaces[0].role,
+                status: workspaces[0].membership_status
+              }
+            : null,
+
+          license: workspaces.length === 1
+            ? workspaces[0].license
+            : null
         }, 200, cors);
       }
 
@@ -282,7 +430,9 @@ export default {
         error: "API endpoint not found."
       }, 404, cors);
 
-    } catch {
+    } catch (error) {
+      console.error("HOSPIQ API error:", error);
+
       return json({
         error: "An unexpected backend error occurred."
       }, 500, cors);
