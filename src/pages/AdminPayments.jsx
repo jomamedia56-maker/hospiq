@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useState } from "react";
+
 import {
   ShieldCheck,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
 
 import { supabase } from "../lib/supabase";
 import { apiRequest } from "../lib/api";
+
 import "./AdminPayments.css";
 
 const formatMoney = (amount) =>
@@ -41,12 +43,14 @@ export default function AdminPayments() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [processingId, setProcessingId] = useState(null);
+
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [search, setSearch] = useState("");
 
   const [selectedPayment, setSelectedPayment] = useState(null);
   const [actionType, setActionType] = useState("");
+
   const [bankConfirmed, setBankConfirmed] = useState(false);
   const [verificationNotes, setVerificationNotes] = useState("");
   const [rejectionReason, setRejectionReason] = useState("");
@@ -66,7 +70,9 @@ export default function AdminPayments() {
       );
 
       setPayments(
-        Array.isArray(result.payments) ? result.payments : []
+        Array.isArray(result.payments)
+          ? result.payments
+          : []
       );
     } catch (err) {
       setError(
@@ -83,30 +89,40 @@ export default function AdminPayments() {
   }, [loadPayments]);
 
   const openAction = (payment, type) => {
+    if (processingId) return;
+
     setSelectedPayment(payment);
     setActionType(type);
+
     setBankConfirmed(false);
     setVerificationNotes("");
     setRejectionReason("");
+
     setError("");
     setSuccess("");
   };
 
-  const closeAction = () => {
-    if (processingId) return;
+  const closeAction = (force = false) => {
+    if (processingId && !force) return;
 
     setSelectedPayment(null);
     setActionType("");
+
     setBankConfirmed(false);
     setVerificationNotes("");
     setRejectionReason("");
   };
 
   const handleVerify = async () => {
-    if (!selectedPayment || !bankConfirmed) return;
+    if (!selectedPayment || !bankConfirmed || processingId) {
+      return;
+    }
 
-    setProcessingId(selectedPayment.id);
+    const paymentId = selectedPayment.id;
+
+    setProcessingId(paymentId);
     setError("");
+    setSuccess("");
 
     try {
       const result = await apiRequest(
@@ -114,7 +130,7 @@ export default function AdminPayments() {
         {
           method: "POST",
           body: {
-            payment_id: selectedPayment.id,
+            payment_id: paymentId,
             bank_credit_confirmed: true,
             verification_notes: verificationNotes.trim()
           }
@@ -125,20 +141,32 @@ export default function AdminPayments() {
         result.message || "Payment verified successfully."
       );
 
-      closeAction();
+      closeAction(true);
+
       await loadPayments(true);
     } catch (err) {
-      setError(err.message || "Payment verification failed.");
+      setError(
+        err.message || "Payment verification failed."
+      );
     } finally {
       setProcessingId(null);
     }
   };
 
   const handleReject = async () => {
-    if (!selectedPayment || !rejectionReason.trim()) return;
+    if (
+      !selectedPayment ||
+      !rejectionReason.trim() ||
+      processingId
+    ) {
+      return;
+    }
 
-    setProcessingId(selectedPayment.id);
+    const paymentId = selectedPayment.id;
+
+    setProcessingId(paymentId);
     setError("");
+    setSuccess("");
 
     try {
       const result = await apiRequest(
@@ -146,7 +174,7 @@ export default function AdminPayments() {
         {
           method: "POST",
           body: {
-            payment_id: selectedPayment.id,
+            payment_id: paymentId,
             reason: rejectionReason.trim()
           }
         }
@@ -156,24 +184,37 @@ export default function AdminPayments() {
         result.message || "Payment submission rejected."
       );
 
-      closeAction();
+      closeAction(true);
+
       await loadPayments(true);
     } catch (err) {
-      setError(err.message || "Payment rejection failed.");
+      setError(
+        err.message || "Payment rejection failed."
+      );
     } finally {
       setProcessingId(null);
     }
   };
 
   const handleLogout = async () => {
+    if (processingId) return;
+
     await supabase.auth.signOut();
     window.location.href = "/admin/login";
   };
 
   const copyReference = async (reference) => {
+    if (!reference) {
+      setError("No reference is available to copy.");
+      return;
+    }
+
     try {
       await navigator.clipboard.writeText(reference);
+
       setSuccess("Payment reference copied.");
+      setError("");
+
       setTimeout(() => setSuccess(""), 2500);
     } catch {
       setError("Unable to copy reference.");
@@ -219,6 +260,7 @@ export default function AdminPayments() {
             type="button"
             className="admin-logout-button"
             onClick={handleLogout}
+            disabled={Boolean(processingId)}
           >
             <LogOut size={17} />
             <span>Logout</span>
@@ -245,7 +287,7 @@ export default function AdminPayments() {
             type="button"
             className="admin-refresh-button"
             onClick={() => loadPayments(true)}
-            disabled={refreshing || loading}
+            disabled={refreshing || loading || Boolean(processingId)}
           >
             <RefreshCw
               size={17}
@@ -256,14 +298,20 @@ export default function AdminPayments() {
         </div>
 
         {error && (
-          <div className="admin-alert admin-alert-error" role="alert">
+          <div
+            className="admin-alert admin-alert-error"
+            role="alert"
+          >
             <AlertTriangle size={18} />
             {error}
           </div>
         )}
 
         {success && (
-          <div className="admin-alert admin-alert-success">
+          <div
+            className="admin-alert admin-alert-success"
+            role="status"
+          >
             <CheckCircle2 size={18} />
             {success}
           </div>
@@ -290,7 +338,9 @@ export default function AdminPayments() {
             <div>
               <span>TOTAL PENDING VALUE</span>
               <strong>
-                {loading ? "—" : formatMoney(totalPending * 100000)}
+                {loading
+                  ? "—"
+                  : formatMoney(totalPending * 100000)}
               </strong>
               <small>Based on pending submissions</small>
             </div>
@@ -301,7 +351,9 @@ export default function AdminPayments() {
           <div className="admin-panel-heading">
             <div>
               <h2>Pending Transfers</h2>
-              <p>Review each submission before taking action.</p>
+              <p>
+                Review each submission before taking action.
+              </p>
             </div>
 
             <div className="admin-pending-count">
@@ -316,15 +368,24 @@ export default function AdminPayments() {
               type="search"
               placeholder="Search hotel, sender or payment reference..."
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) =>
+                setSearch(event.target.value)
+              }
             />
           </div>
 
           {loading ? (
             <div className="admin-empty-state">
-              <LoaderCircle size={30} className="admin-spin" />
+              <LoaderCircle
+                size={30}
+                className="admin-spin"
+              />
+
               <strong>Loading payment records</strong>
-              <p>Connecting to the HOSPIQ payment service.</p>
+
+              <p>
+                Connecting to the HOSPIQ payment service.
+              </p>
             </div>
           ) : filteredPayments.length === 0 ? (
             <div className="admin-empty-state">
@@ -357,6 +418,7 @@ export default function AdminPayments() {
 
                       <div>
                         <h3>{payment.hotel_name}</h3>
+
                         <span>
                           Submitted {formatDate(payment.created_at)}
                         </span>
@@ -390,7 +452,9 @@ export default function AdminPayments() {
                       <button
                         type="button"
                         onClick={() =>
-                          copyReference(payment.bank_transfer_reference)
+                          copyReference(
+                            payment.bank_transfer_reference
+                          )
                         }
                       >
                         {payment.bank_transfer_reference}
@@ -405,6 +469,7 @@ export default function AdminPayments() {
 
                     <div>
                       <span>AMOUNT</span>
+
                       <strong className="admin-payment-amount">
                         {formatMoney(payment.amount_ngn)}
                       </strong>
@@ -423,6 +488,7 @@ export default function AdminPayments() {
                         onClick={() =>
                           openAction(payment, "reject")
                         }
+                        disabled={Boolean(processingId)}
                       >
                         <XCircle size={16} />
                         Reject
@@ -434,6 +500,7 @@ export default function AdminPayments() {
                         onClick={() =>
                           openAction(payment, "verify")
                         }
+                        disabled={Boolean(processingId)}
                       >
                         <CheckCircle2 size={16} />
                         Verify Payment
@@ -471,7 +538,7 @@ export default function AdminPayments() {
             <button
               type="button"
               className="admin-modal-close"
-              onClick={closeAction}
+              onClick={() => closeAction()}
               disabled={Boolean(processingId)}
               aria-label="Close dialog"
             >
@@ -495,11 +562,13 @@ export default function AdminPayments() {
 
                 <div className="admin-modal-payment-summary">
                   <span>TRANSFER REFERENCE</span>
+
                   <strong>
                     {selectedPayment.bank_transfer_reference}
                   </strong>
 
                   <span>AMOUNT</span>
+
                   <strong>
                     {formatMoney(selectedPayment.amount_ngn)}
                   </strong>
@@ -538,10 +607,15 @@ export default function AdminPayments() {
                   type="button"
                   className="admin-modal-primary"
                   onClick={handleVerify}
-                  disabled={!bankConfirmed || Boolean(processingId)}
+                  disabled={
+                    !bankConfirmed || Boolean(processingId)
+                  }
                 >
                   {processingId ? (
-                    <LoaderCircle className="admin-spin" size={18} />
+                    <LoaderCircle
+                      className="admin-spin"
+                      size={18}
+                    />
                   ) : (
                     <CheckCircle2 size={18} />
                   )}
@@ -589,7 +663,10 @@ export default function AdminPayments() {
                   }
                 >
                   {processingId ? (
-                    <LoaderCircle className="admin-spin" size={18} />
+                    <LoaderCircle
+                      className="admin-spin"
+                      size={18}
+                    />
                   ) : (
                     <XCircle size={18} />
                   )}
