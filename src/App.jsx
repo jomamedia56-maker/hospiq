@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import Register from "./pages/Register";
 import Login from "./pages/Login";
 import AuthCallback from "./pages/AuthCallback";
+import Dashboard from "./pages/Dashboard";
 
 import { AuthProvider } from "./context/AuthContext";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
@@ -168,27 +169,6 @@ function Home() {
   );
 }
 
-function DashboardPlaceholder() {
-  return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "grid",
-        placeItems: "center",
-        padding: 24,
-        textAlign: "center",
-        background: "#f5f7fb"
-      }}
-    >
-      <div>
-        <h1 style={{ color: "#003bff" }}>HOSPIQ</h1>
-        <h2>Hotel Workspace</h2>
-        <p>Your hotel dashboard will appear here.</p>
-      </div>
-    </div>
-  );
-}
-
 function ApplicationRoutes() {
   return (
     <WorkspaceProvider>
@@ -196,6 +176,7 @@ function ApplicationRoutes() {
         <Route path="/" element={<Home />} />
 
         <Route path="/register" element={<Register />} />
+
         <Route path="/login" element={<Login />} />
 
         <Route
@@ -206,7 +187,7 @@ function ApplicationRoutes() {
         <Route element={<ProtectedRoute />}>
           <Route
             path="/dashboard"
-            element={<DashboardPlaceholder />}
+            element={<Dashboard />}
           />
         </Route>
 
