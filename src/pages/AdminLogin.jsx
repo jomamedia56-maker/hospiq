@@ -1,9 +1,18 @@
 
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ShieldCheck, LockKeyhole, Mail, ArrowRight, LoaderCircle } from "lucide-react";
+
+import {
+  ShieldCheck,
+  LockKeyhole,
+  Mail,
+  ArrowRight,
+  LoaderCircle
+} from "lucide-react";
+
 import { supabase } from "../lib/supabase";
 import { apiRequest } from "../lib/api";
+
 import "./AdminLogin.css";
 
 export default function AdminLogin() {
@@ -17,6 +26,8 @@ export default function AdminLogin() {
   const handleLogin = async (event) => {
     event.preventDefault();
 
+    if (loading) return;
+
     setError("");
     setLoading(true);
 
@@ -27,28 +38,78 @@ export default function AdminLogin() {
           password
         });
 
-      if (authError) throw authError;
+      if (authError) {
+        const message = authError.message?.toLowerCase() || "";
 
-      if (!data.session) {
-        throw new Error("Authentication session could not be created.");
+        if (
+          message.includes("invalid login") ||
+          message.includes("invalid credentials")
+        ) {
+          throw new Error("INVALID_CREDENTIALS");
+        }
+
+        if (
+          message.includes("email not confirmed") ||
+          message.includes("email confirmation")
+        ) {
+          throw new Error("EMAIL_NOT_VERIFIED");
+        }
+
+        throw new Error("AUTHENTICATION_FAILED");
       }
 
-      // The backend independently checks the user's Super Admin ID.
+      if (!data.session || !data.user) {
+        throw new Error("SESSION_CREATION_FAILED");
+      }
+
+      // The Worker independently checks the authenticated user's UUID.
       await apiRequest("/api/admin/license-payments");
 
       navigate("/admin/payments", { replace: true });
 
     } catch (err) {
-      if (err.message?.includes("403")) {
-        setError("This account is not authorised to access HOSPIQ Super Admin.");
-      } else if (
-        err.message?.toLowerCase().includes("invalid login") ||
-        err.message?.toLowerCase().includes("invalid credentials")
+      const message = String(err.message || "").toLowerCase();
+
+      if (
+        message === "invalid_credentials" ||
+        message.includes("invalid login") ||
+        message.includes("invalid credentials")
       ) {
-        setError("Incorrect email or password.");
+        setError("Incorrect email address or password.");
+      } else if (
+        message === "email_not_verified" ||
+        message.includes("email not confirmed")
+      ) {
+        setError("Please verify your email address before signing in.");
+      } else if (
+        message.includes("forbidden") ||
+        message.includes("not authorised") ||
+        message.includes("not authorized") ||
+        message.includes("super admin")
+      ) {
+        setError(
+          "This account is not authorised to access HOSPIQ Super Admin."
+        );
+
+        // Remove the session if the backend explicitly denies admin access.
+        await supabase.auth.signOut();
+      } else if (
+        message.includes("unauthorized") ||
+        message.includes("unauthenticated") ||
+        message.includes("session expired")
+      ) {
+        setError(
+          "Your session could not be verified. Please sign in again."
+        );
+
+        await supabase.auth.signOut();
+      } else if (
+        message === "session_creation_failed"
+      ) {
+        setError("Authentication session could not be created.");
       } else {
         setError(
-          err.message || "Unable to sign in. Please try again."
+          "Unable to verify administrator access. Check your connection and try again."
         );
       }
     } finally {
@@ -88,38 +149,53 @@ export default function AdminLogin() {
         </div>
 
         <form onSubmit={handleLogin}>
-          <label htmlFor="admin-email">EMAIL ADDRESS</label>
+          <label htmlFor="admin-email">
+            EMAIL ADDRESS
+          </label>
 
           <div className="admin-login-input">
             <Mail size={18} />
+
             <input
               id="admin-email"
               type="email"
               placeholder="Administrator email"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) =>
+                setEmail(event.target.value)
+              }
               autoComplete="username"
+              autoCapitalize="none"
+              spellCheck="false"
               required
             />
           </div>
 
-          <label htmlFor="admin-password">PASSWORD</label>
+          <label htmlFor="admin-password">
+            PASSWORD
+          </label>
 
           <div className="admin-login-input">
             <LockKeyhole size={18} />
+
             <input
               id="admin-password"
               type="password"
               placeholder="Enter your password"
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) =>
+                setPassword(event.target.value)
+              }
               autoComplete="current-password"
               required
             />
           </div>
 
           {error && (
-            <div className="admin-login-error" role="alert">
+            <div
+              className="admin-login-error"
+              role="alert"
+            >
               {error}
             </div>
           )}
@@ -131,7 +207,10 @@ export default function AdminLogin() {
           >
             {loading ? (
               <>
-                <LoaderCircle size={18} className="admin-spin" />
+                <LoaderCircle
+                  size={18}
+                  className="admin-spin"
+                />
                 VERIFYING ACCESS...
               </>
             ) : (
@@ -145,7 +224,9 @@ export default function AdminLogin() {
 
         <div className="admin-login-footer">
           <ShieldCheck size={15} />
-          <span>Protected administrator environment</span>
+          <span>
+            Protected administrator environment
+          </span>
         </div>
       </section>
 
