@@ -1,25 +1,33 @@
 
 import { Routes, Route, Navigate } from "react-router-dom";
 import { motion } from "framer-motion";
+import "./App.css";
+
+const messages = [
+  "SMART HOTEL MANAGEMENT",
+  "EVERY STAY. EVERY DETAIL.",
+  "HOSPIQ BY JOMA'S MEDIA",
+  "SIMPLIFY YOUR HOTEL OPERATIONS"
+];
 
 function Home() {
-  const messages = [
-    "SMART HOTEL MANAGEMENT",
-    "EVERY STAY. EVERY DETAIL.",
-    "HOSPIQ BY JOMA'S MEDIA"
-  ];
-
   return (
     <main className="hospiq-home">
       <motion.div
         className="hospiq-glow glow-one"
-        animate={{ scale: [1, 1.25, 1], opacity: [0.2, 0.4, 0.2] }}
+        animate={{
+          scale: [1, 1.25, 1],
+          opacity: [0.2, 0.4, 0.2]
+        }}
         transition={{ duration: 6, repeat: Infinity }}
       />
 
       <motion.div
         className="hospiq-glow glow-two"
-        animate={{ scale: [1.2, 1, 1.2], opacity: [0.15, 0.35, 0.15] }}
+        animate={{
+          scale: [1.2, 1, 1.2],
+          opacity: [0.15, 0.35, 0.15]
+        }}
         transition={{ duration: 7, repeat: Infinity }}
       />
 
@@ -31,7 +39,10 @@ function Home() {
       >
         <motion.div
           className="hospiq-logo"
-          animate={{ y: [0, -9, 0], rotate: [0, 3, -3, 0] }}
+          animate={{
+            y: [0, -9, 0],
+            rotate: [0, 3, -3, 0]
+          }}
           transition={{ duration: 4, repeat: Infinity }}
         >
           H
@@ -49,7 +60,12 @@ function Home() {
         <motion.h1
           initial={{ opacity: 0, scale: 0.7, y: 30 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ delay: 0.3, duration: 0.9, type: "spring" }}
+          transition={{
+            delay: 0.3,
+            duration: 0.9,
+            type: "spring",
+            stiffness: 100
+          }}
         >
           HOSPIQ<span>.</span>
         </motion.h1>
@@ -73,18 +89,17 @@ function Home() {
             className="hospiq-marquee-track"
             animate={{ x: ["0%", "-50%"] }}
             transition={{
-              duration: 22,
+              duration: 25,
               repeat: Infinity,
               ease: "linear"
             }}
           >
-            {[...messages, ...messages, ...messages, ...messages].map(
-              (message, index) => (
-                <span key={index}>
-                  {message} <b>✦</b>
-                </span>
-              )
-            )}
+            {[...messages, ...messages].map((message, index) => (
+              <span key={index}>
+                {message}
+                <b>✦</b>
+              </span>
+            ))}
           </motion.div>
         </motion.div>
 
@@ -94,8 +109,20 @@ function Home() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 1.2 }}
         >
-          <p>Developed by <strong>JOMA'S MEDIA</strong></p>
-          <p>Powered by <strong>JOMA'S MEDIA</strong></p>
+          <p>
+            Developed by <strong>JOMA'S MEDIA</strong>
+          </p>
+          <p>
+            Powered by <strong>JOMA'S MEDIA</strong>
+          </p>
+        </motion.div>
+
+        <motion.div
+          className="hospiq-scroll-indicator"
+          animate={{ y: [0, 8, 0], opacity: [0.5, 1, 0.5] }}
+          transition={{ duration: 2, repeat: Infinity }}
+        >
+          ✦
         </motion.div>
       </motion.div>
     </main>
