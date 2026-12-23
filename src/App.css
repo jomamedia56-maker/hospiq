@@ -1,0 +1,177 @@
+
+.hospiq-home {
+  min-height: 100vh;
+  min-height: 100svh;
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 50px 20px;
+  background:
+    radial-gradient(ellipse at 50% 45%, #102b50 0%, transparent 55%),
+    linear-gradient(145deg, #050d1b, #071426 55%, #091d35);
+  color: #ffffff;
+  isolation: isolate;
+}
+
+.hospiq-home::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.15;
+  background-image: radial-gradient(#ffffff 0.7px, transparent 0.7px);
+  background-size: 32px 32px;
+  pointer-events: none;
+}
+
+.hospiq-glow {
+  position: absolute;
+  width: 350px;
+  height: 350px;
+  border-radius: 50%;
+  filter: blur(100px);
+  pointer-events: none;
+  z-index: -1;
+}
+
+.glow-one {
+  background: #003bff;
+  top: 5%;
+  left: -150px;
+}
+
+.glow-two {
+  background: #ffd524;
+  bottom: -180px;
+  right: -100px;
+}
+
+.hospiq-content {
+  width: 100%;
+  max-width: 850px;
+  text-align: center;
+  position: relative;
+  z-index: 2;
+}
+
+.hospiq-logo {
+  width: 76px;
+  height: 76px;
+  margin: 0 auto 28px;
+  border-radius: 23px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, #004bff, #0027b8);
+  color: #ffd524;
+  font-size: 43px;
+  font-weight: 800;
+  box-shadow: 0 15px 45px #003bff55;
+  border: 1px solid #ffffff20;
+}
+
+.hospiq-label {
+  color: #ffd524;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 4px;
+  margin-bottom: 15px;
+}
+
+.hospiq-content h1 {
+  font-size: clamp(65px, 13vw, 120px);
+  font-weight: 800;
+  letter-spacing: -8px;
+  line-height: 1;
+  margin: 0;
+  text-shadow: 0 10px 50px #003bff35;
+}
+
+.hospiq-content h1 span {
+  color: #ffd524;
+}
+
+.hospiq-tagline {
+  color: #b7c5d9;
+  font-size: clamp(13px, 2vw, 18px);
+  letter-spacing: 0.5px;
+  margin: 23px 0 45px;
+}
+
+.hospiq-marquee {
+  width: 100%;
+  overflow: hidden;
+  border-top: 1px solid #ffffff18;
+  border-bottom: 1px solid #ffffff18;
+  padding: 17px 0;
+  background: #ffffff08;
+}
+
+.hospiq-marquee-track {
+  display: flex;
+  width: max-content;
+  white-space: nowrap;
+  gap: 35px;
+}
+
+.hospiq-marquee-track span {
+  color: #d5deeb;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.hospiq-marquee-track b {
+  color: #ffd524;
+  margin-left: 20px;
+}
+
+.hospiq-brand-credit {
+  margin-top: 45px;
+}
+
+.hospiq-brand-credit p {
+  color: #8292a9;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  margin: 9px 0;
+}
+
+.hospiq-brand-credit strong {
+  color: #ffffff;
+  font-weight: 800;
+}
+
+@media (max-width: 600px) {
+  .hospiq-home {
+    padding: 35px 18px;
+  }
+
+  .hospiq-content h1 {
+    letter-spacing: -5px;
+  }
+
+  .hospiq-logo {
+    width: 65px;
+    height: 65px;
+    font-size: 36px;
+  }
+
+  .hospiq-tagline {
+    margin-bottom: 35px;
+  }
+
+  .hospiq-brand-credit {
+    margin-top: 35px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hospiq-home *,
+  .hospiq-home *::before,
+  .hospiq-home *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
