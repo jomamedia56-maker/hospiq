@@ -18,6 +18,25 @@ const PAYMENT_ACCOUNT_NUMBER = "6100337072";
 const PAYMENT_ACCOUNT_NAME = "JOMAS MEDIA";
 const SUPPORT_WHATSAPP = "2349112825112";
 
+const ROOM_STATUSES = [
+  "available",
+  "reserved",
+  "occupied",
+  "checkout_pending",
+  "cleaning",
+  "maintenance",
+  "deactivated"
+];
+
+const RECEPTIONIST_ROOM_STATUSES = [
+  "available",
+  "reserved",
+  "occupied",
+  "checkout_pending",
+  "cleaning",
+  "maintenance"
+];
+
 class SupabaseError extends Error {
   constructor(message, status, code) {
     super(message);
@@ -41,7 +60,7 @@ function getCorsHeaders(request, env) {
 
   return {
     ...(origin ? { "Access-Control-Allow-Origin": origin } : {}),
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
     "Vary": "Origin"
   };
@@ -62,6 +81,16 @@ function getSupabaseUrl(env) {
 function cleanText(value, maxLength = 150) {
   if (typeof value !== "string") return "";
   return value.trim().slice(0, maxLength);
+}
+
+function nullableText(value, maxLength = 500) {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+
+  if (typeof value !== "string") return undefined;
+
+  return value.trim().slice(0, maxLength) || null;
 }
 
 function isValidUuid(value) {
@@ -315,18 +344,858 @@ async function getUserWorkspaces(user, env) {
 }
 
 // =====================================================
+// HOTEL ACCESS AND PERMISSIONS
+// =====================================================
+
+async function getHotelAccess(user, hotelId, env) {
+  if (!isValidUuid(hotelId)) {
+    return {
+      error: "A valid hotel workspace is required.",
+      status: 400
+    };
+  }
+
+  const membershipQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    user_id: `eq.${user.id}`,
+    status: "eq.active",
+    select: "id,hotel_id,user_id,role,status"
+  });
+
+  const memberships = await supabaseAdminRequest(
+    env,
+    `hotel_memberships?${membershipQuery}`
+  );
+
+  const membership = memberships?.[0];
+
+  if (!membership) {
+    return {
+      error: "You do not have active access to this hotel workspace.",
+      status: 403
+    };
+  }
+
+  if (!["owner", "manager", "receptionist"].includes(membership.role)) {
+    return {
+      error: "Your hotel role is not authorised.",
+      status: 403
+    };
+  }
+
+  const hotelQuery = new URLSearchParams({
+    id: `eq.${hotelId}`,
+    select: "id,hotel_name,license_status,trial_started_at,trial_ends_at,license_amount_ngn"
+  });
+
+  const hotels = await supabaseAdminRequest(
+    env,
+    `hotels?${hotelQuery}`
+  );
+
+  const hotel = hotels?.[0];
+
+  if (!hotel) {
+    return {
+      error: "Hotel workspace not found.",
+      status: 404
+    };
+  }
+
+  return {
+    membership,
+    hotel,
+    license: getLicenseState(hotel)
+  };
+}
+
+function requireManagementRole(access) {
+  return ["owner", "manager"].includes(access.membership.role);
+}
+
+function requireOperationalAccess(access) {
+  return access.license.operational_access;
+}
+
+function checkManagementPermission(access) {
+  if (!requireManagementRole(access)) {
+    return {
+      error: "Only the hotel owner or manager can perform this action.",
+      status: 403
+    };
+  }
+
+  if (!requireOperationalAccess(access)) {
+    return {
+      error: "Your hotel licence or free trial has expired. Renew your licence to make changes.",
+      status: 403
+    };
+  }
+
+  return null;
+}
+
+function checkRoomPermission(access, body, isCreate = false) {
+  if (access.membership.role === "receptionist") {
+    if (isCreate) {
+      return {
+        error: "Receptionists cannot create rooms.",
+        status: 403
+      };
+    }
+
+    const keys = Object.keys(body || {});
+
+    if (keys.length !== 1 || keys[0] !== "status") {
+      return {
+        error: "Receptionists can only update room status.",
+        status: 403
+      };
+    }
+
+    if (!RECEPTIONIST_ROOM_STATUSES.includes(body.status)) {
+      return {
+        error: "Receptionists cannot deactivate rooms or use that status.",
+        status: 403
+      };
+    }
+  }
+
+  return checkManagementPermission(access);
+}
+
+// =====================================================
+// REQUEST BODY
+// =====================================================
+
+async function readJsonBody(request) {
+  try {
+    const body = await request.json();
+
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return null;
+    }
+
+    return body;
+  } catch {
+    return null;
+  }
+}
+
+function parsePrice(value, allowNull = false) {
+  if (allowNull && (value === null || value === "")) {
+    return { valid: true, value: null };
+  }
+
+  if (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    (typeof value !== "number" && typeof value !== "string")
+  ) {
+    return { valid: false };
+  }
+
+  const number = Number(value);
+
+  if (!Number.isFinite(number) || number < 0) {
+    return { valid: false };
+  }
+
+  return { valid: true, value: number };
+}
+
+// =====================================================
+// ROOM CATEGORIES
+// =====================================================
+
+async function listRoomCategories(request, env, cors, user) {
+  const url = new URL(request.url);
+  const hotelId = url.searchParams.get("hotel_id");
+
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const query = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    select: "id,hotel_id,name,description,default_price,created_at,updated_at",
+    order: "name.asc"
+  });
+
+  const categories = await supabaseAdminRequest(
+    env,
+    `room_categories?${query}`
+  );
+
+  return json({
+    success: true,
+    categories: categories || []
+  }, 200, cors);
+}
+
+async function createRoomCategory(request, env, cors, user) {
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return json({ error: "Invalid category data." }, 400, cors);
+  }
+
+  const hotelId = cleanText(body.hotel_id, 50);
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const permissionError = checkManagementPermission(access);
+
+  if (permissionError) {
+    return json(permissionError, permissionError.status, cors);
+  }
+
+  const name = cleanText(body.name, 100);
+  const description = nullableText(body.description, 500);
+  const price = parsePrice(body.default_price ?? 0);
+
+  if (name.length < 2 || name.length > 100) {
+    return json({
+      error: "Category name must contain between 2 and 100 characters."
+    }, 400, cors);
+  }
+
+  if (description === undefined) {
+    return json({ error: "Invalid category description." }, 400, cors);
+  }
+
+  if (!price.valid) {
+    return json({
+      error: "Category price must be a valid non-negative amount."
+    }, 400, cors);
+  }
+
+  const duplicateQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    name: `eq.${name}`,
+    select: "id",
+    limit: "1"
+  });
+
+  const duplicates = await supabaseAdminRequest(
+    env,
+    `room_categories?${duplicateQuery}`
+  );
+
+  if (duplicates?.length) {
+    return json({
+      error: "A room category with this name already exists."
+    }, 409, cors);
+  }
+
+  const created = await supabaseAdminRequest(
+    env,
+    "room_categories",
+    {
+      method: "POST",
+      prefer: "return=representation",
+      body: {
+        hotel_id: hotelId,
+        name,
+        description,
+        default_price: price.value
+      }
+    }
+  );
+
+  return json({
+    success: true,
+    message: "Room category created successfully.",
+    category: created?.[0] || null
+  }, 201, cors);
+}
+
+async function updateRoomCategory(request, env, cors, user, categoryId) {
+  if (!isValidUuid(categoryId)) {
+    return json({ error: "Invalid category ID." }, 400, cors);
+  }
+
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return json({ error: "Invalid category data." }, 400, cors);
+  }
+
+  const hotelId = cleanText(body.hotel_id, 50);
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const permissionError = checkManagementPermission(access);
+
+  if (permissionError) {
+    return json(permissionError, permissionError.status, cors);
+  }
+
+  const existingQuery = new URLSearchParams({
+    id: `eq.${categoryId}`,
+    hotel_id: `eq.${hotelId}`,
+    select: "id"
+  });
+
+  const existing = await supabaseAdminRequest(
+    env,
+    `room_categories?${existingQuery}`
+  );
+
+  if (!existing?.length) {
+    return json({ error: "Room category not found." }, 404, cors);
+  }
+
+  const updates = {};
+
+  if (Object.prototype.hasOwnProperty.call(body, "name")) {
+    const name = cleanText(body.name, 100);
+
+    if (name.length < 2) {
+      return json({
+        error: "Category name must contain at least 2 characters."
+      }, 400, cors);
+    }
+
+    const duplicateQuery = new URLSearchParams({
+      hotel_id: `eq.${hotelId}`,
+      name: `eq.${name}`,
+      id: `neq.${categoryId}`,
+      select: "id",
+      limit: "1"
+    });
+
+    const duplicates = await supabaseAdminRequest(
+      env,
+      `room_categories?${duplicateQuery}`
+    );
+
+    if (duplicates?.length) {
+      return json({
+        error: "Another category already uses this name."
+      }, 409, cors);
+    }
+
+    updates.name = name;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "description")) {
+    const description = nullableText(body.description, 500);
+
+    if (description === undefined) {
+      return json({ error: "Invalid category description." }, 400, cors);
+    }
+
+    updates.description = description;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "default_price")) {
+    const price = parsePrice(body.default_price);
+
+    if (!price.valid) {
+      return json({ error: "Invalid category price." }, 400, cors);
+    }
+
+    updates.default_price = price.value;
+  }
+
+  if (!Object.keys(updates).length) {
+    return json({ error: "No valid category changes were supplied." }, 400, cors);
+  }
+
+  const updated = await supabaseAdminRequest(
+    env,
+    `room_categories?id=eq.${categoryId}&hotel_id=eq.${hotelId}`,
+    {
+      method: "PATCH",
+      prefer: "return=representation",
+      body: updates
+    }
+  );
+
+  return json({
+    success: true,
+    message: "Room category updated successfully.",
+    category: updated?.[0] || null
+  }, 200, cors);
+}
+
+async function deleteRoomCategory(request, env, cors, user, categoryId) {
+  if (!isValidUuid(categoryId)) {
+    return json({ error: "Invalid category ID." }, 400, cors);
+  }
+
+  const url = new URL(request.url);
+  const hotelId = url.searchParams.get("hotel_id");
+
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const permissionError = checkManagementPermission(access);
+
+  if (permissionError) {
+    return json(permissionError, permissionError.status, cors);
+  }
+
+  const roomQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    category_id: `eq.${categoryId}`,
+    select: "id",
+    limit: "1"
+  });
+
+  const rooms = await supabaseAdminRequest(
+    env,
+    `rooms?${roomQuery}`
+  );
+
+  if (rooms?.length) {
+    return json({
+      error: "This category still has rooms assigned to it. Move or delete those rooms before deleting the category."
+    }, 409, cors);
+  }
+
+  await supabaseAdminRequest(
+    env,
+    `room_categories?id=eq.${categoryId}&hotel_id=eq.${hotelId}`,
+    { method: "DELETE" }
+  );
+
+  return json({
+    success: true,
+    message: "Room category deleted successfully."
+  }, 200, cors);
+}
+
+// =====================================================
+// ROOMS
+// =====================================================
+
+async function listRooms(request, env, cors, user) {
+  const url = new URL(request.url);
+  const hotelId = url.searchParams.get("hotel_id");
+
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const query = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    select: "id,hotel_id,category_id,room_number,floor,price_override,status,notes,created_at,updated_at",
+    order: "room_number.asc"
+  });
+
+  const rooms = await supabaseAdminRequest(
+    env,
+    `rooms?${query}`
+  );
+
+  const categoryQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    select: "id,name,default_price"
+  });
+
+  const categories = await supabaseAdminRequest(
+    env,
+    `room_categories?${categoryQuery}`
+  );
+
+  const results = (rooms || []).map(room => {
+    const category = (categories || []).find(
+      item => item.id === room.category_id
+    );
+
+    return {
+      ...room,
+      category: category || null,
+      effective_price: room.price_override !== null
+        ? Number(room.price_override)
+        : Number(category?.default_price || 0)
+    };
+  });
+
+  return json({
+    success: true,
+    rooms: results,
+    count: results.length
+  }, 200, cors);
+}
+
+async function createRoom(request, env, cors, user) {
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return json({ error: "Invalid room data." }, 400, cors);
+  }
+
+  const hotelId = cleanText(body.hotel_id, 50);
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const permissionError = checkRoomPermission(access, body, true);
+
+  if (permissionError) {
+    return json(permissionError, permissionError.status, cors);
+  }
+
+  const roomNumber = cleanText(body.room_number, 30);
+  const categoryId = cleanText(body.category_id, 50);
+  const floor = nullableText(body.floor, 50);
+  const notes = nullableText(body.notes, 1000);
+  const price = body.price_override === undefined
+    ? { valid: true, value: null }
+    : parsePrice(body.price_override, true);
+
+  const status = body.status || "available";
+
+  if (!roomNumber || roomNumber.length > 30) {
+    return json({
+      error: "Room number must contain between 1 and 30 characters."
+    }, 400, cors);
+  }
+
+  if (!isValidUuid(categoryId)) {
+    return json({ error: "Select a valid room category." }, 400, cors);
+  }
+
+  if (!price.valid) {
+    return json({
+      error: "Room price override must be a valid non-negative amount."
+    }, 400, cors);
+  }
+
+  if (!ROOM_STATUSES.includes(status)) {
+    return json({ error: "Invalid room status." }, 400, cors);
+  }
+
+  if (
+    floor === undefined ||
+    notes === undefined
+  ) {
+    return json({ error: "Invalid floor or room notes." }, 400, cors);
+  }
+
+  const categoryQuery = new URLSearchParams({
+    id: `eq.${categoryId}`,
+    hotel_id: `eq.${hotelId}`,
+    select: "id",
+    limit: "1"
+  });
+
+  const categories = await supabaseAdminRequest(
+    env,
+    `room_categories?${categoryQuery}`
+  );
+
+  if (!categories?.length) {
+    return json({
+      error: "The selected category does not belong to this hotel."
+    }, 400, cors);
+  }
+
+  const duplicateQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    room_number: `eq.${roomNumber}`,
+    select: "id",
+    limit: "1"
+  });
+
+  const duplicates = await supabaseAdminRequest(
+    env,
+    `rooms?${duplicateQuery}`
+  );
+
+  if (duplicates?.length) {
+    return json({
+      error: "This room number is already in use in this hotel."
+    }, 409, cors);
+  }
+
+  const created = await supabaseAdminRequest(
+    env,
+    "rooms",
+    {
+      method: "POST",
+      prefer: "return=representation",
+      body: {
+        hotel_id: hotelId,
+        category_id: categoryId,
+        room_number: roomNumber,
+        floor,
+        price_override: price.value,
+        status,
+        notes
+      }
+    }
+  );
+
+  return json({
+    success: true,
+    message: "Room created successfully.",
+    room: created?.[0] || null
+  }, 201, cors);
+}
+
+async function updateRoom(request, env, cors, user, roomId) {
+  if (!isValidUuid(roomId)) {
+    return json({ error: "Invalid room ID." }, 400, cors);
+  }
+
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return json({ error: "Invalid room data." }, 400, cors);
+  }
+
+  const hotelId = cleanText(body.hotel_id, 50);
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const permissionError = checkRoomPermission(access, body);
+
+  if (permissionError) {
+    return json(permissionError, permissionError.status, cors);
+  }
+
+  const existingQuery = new URLSearchParams({
+    id: `eq.${roomId}`,
+    hotel_id: `eq.${hotelId}`,
+    select: "id,status"
+  });
+
+  const existingRooms = await supabaseAdminRequest(
+    env,
+    `rooms?${existingQuery}`
+  );
+
+  const existing = existingRooms?.[0];
+
+  if (!existing) {
+    return json({ error: "Room not found." }, 404, cors);
+  }
+
+  const updates = {};
+
+  if (Object.prototype.hasOwnProperty.call(body, "room_number")) {
+    const roomNumber = cleanText(body.room_number, 30);
+
+    if (!roomNumber) {
+      return json({ error: "Room number is required." }, 400, cors);
+    }
+
+    const duplicateQuery = new URLSearchParams({
+      hotel_id: `eq.${hotelId}`,
+      room_number: `eq.${roomNumber}`,
+      id: `neq.${roomId}`,
+      select: "id",
+      limit: "1"
+    });
+
+    const duplicates = await supabaseAdminRequest(
+      env,
+      `rooms?${duplicateQuery}`
+    );
+
+    if (duplicates?.length) {
+      return json({
+        error: "Another room already uses this room number."
+      }, 409, cors);
+    }
+
+    updates.room_number = roomNumber;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "category_id")) {
+    const categoryId = cleanText(body.category_id, 50);
+
+    if (!isValidUuid(categoryId)) {
+      return json({ error: "Invalid room category." }, 400, cors);
+    }
+
+    const categoryQuery = new URLSearchParams({
+      id: `eq.${categoryId}`,
+      hotel_id: `eq.${hotelId}`,
+      select: "id",
+      limit: "1"
+    });
+
+    const categories = await supabaseAdminRequest(
+      env,
+      `room_categories?${categoryQuery}`
+    );
+
+    if (!categories?.length) {
+      return json({
+        error: "The selected category does not belong to this hotel."
+      }, 400, cors);
+    }
+
+    updates.category_id = categoryId;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "floor")) {
+    const floor = nullableText(body.floor, 50);
+
+    if (floor === undefined) {
+      return json({ error: "Invalid floor." }, 400, cors);
+    }
+
+    updates.floor = floor;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "notes")) {
+    const notes = nullableText(body.notes, 1000);
+
+    if (notes === undefined) {
+      return json({ error: "Invalid room notes." }, 400, cors);
+    }
+
+    updates.notes = notes;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "price_override")) {
+    const price = parsePrice(body.price_override, true);
+
+    if (!price.valid) {
+      return json({ error: "Invalid room price override." }, 400, cors);
+    }
+
+    updates.price_override = price.value;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "status")) {
+    if (!ROOM_STATUSES.includes(body.status)) {
+      return json({ error: "Invalid room status." }, 400, cors);
+    }
+
+    if (
+      access.membership.role === "receptionist" &&
+      !RECEPTIONIST_ROOM_STATUSES.includes(body.status)
+    ) {
+      return json({
+        error: "Receptionists cannot deactivate rooms."
+      }, 403, cors);
+    }
+
+    updates.status = body.status;
+  }
+
+  if (!Object.keys(updates).length) {
+    return json({ error: "No valid room changes were supplied." }, 400, cors);
+  }
+
+  const updated = await supabaseAdminRequest(
+    env,
+    `rooms?id=eq.${roomId}&hotel_id=eq.${hotelId}`,
+    {
+      method: "PATCH",
+      prefer: "return=representation",
+      body: updates
+    }
+  );
+
+  return json({
+    success: true,
+    message: "Room updated successfully.",
+    room: updated?.[0] || null
+  }, 200, cors);
+}
+
+async function deleteRoom(request, env, cors, user, roomId) {
+  if (!isValidUuid(roomId)) {
+    return json({ error: "Invalid room ID." }, 400, cors);
+  }
+
+  const url = new URL(request.url);
+  const hotelId = url.searchParams.get("hotel_id");
+
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const permissionError = checkManagementPermission(access);
+
+  if (permissionError) {
+    return json(permissionError, permissionError.status, cors);
+  }
+
+  const roomQuery = new URLSearchParams({
+    id: `eq.${roomId}`,
+    hotel_id: `eq.${hotelId}`,
+    select: "id"
+  });
+
+  const rooms = await supabaseAdminRequest(
+    env,
+    `rooms?${roomQuery}`
+  );
+
+  if (!rooms?.length) {
+    return json({ error: "Room not found." }, 404, cors);
+  }
+
+  const bookingQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    room_id: `eq.${roomId}`,
+    status: "in.(reserved,checked_in)",
+    select: "id",
+    limit: "1"
+  });
+
+  const bookings = await supabaseAdminRequest(
+    env,
+    `bookings?${bookingQuery}`
+  );
+
+  if (bookings?.length) {
+    return json({
+      error: "This room cannot be deleted while it has an active booking."
+    }, 409, cors);
+  }
+
+  await supabaseAdminRequest(
+    env,
+    `rooms?id=eq.${roomId}&hotel_id=eq.${hotelId}`,
+    { method: "DELETE" }
+  );
+
+  return json({
+    success: true,
+    message: "Room deleted successfully."
+  }, 200, cors);
+}
+
+// =====================================================
 // REGISTRATION
 // =====================================================
 
 async function registerHotel(request, env, cors) {
-  let body;
+  const body = await readJsonBody(request);
 
-  try {
-    body = await request.json();
-  } catch {
-    return json({
-      error: "Invalid request data."
-    }, 400, cors);
+  if (!body) {
+    return json({ error: "Invalid request data." }, 400, cors);
   }
 
   const fullName = cleanText(body.full_name, 100);
@@ -427,21 +1296,14 @@ async function submitLicensePayment(request, env, cors) {
   const auth = await requireUser(request, env, cors);
   if (auth.error) return auth.error;
 
-  let body;
+  const body = await readJsonBody(request);
 
-  try {
-    body = await request.json();
-  } catch {
-    return json({
-      error: "Invalid payment submission."
-    }, 400, cors);
+  if (!body) {
+    return json({ error: "Invalid payment submission." }, 400, cors);
   }
 
   const hotelId = cleanText(body.hotel_id, 50);
-  const bankReference = cleanText(
-    body.bank_transfer_reference,
-    120
-  );
+  const bankReference = cleanText(body.bank_transfer_reference, 120);
   const senderName = cleanText(body.sender_name, 120);
 
   if (!hotelId || !bankReference || !senderName) {
@@ -451,9 +1313,7 @@ async function submitLicensePayment(request, env, cors) {
   }
 
   if (!isValidUuid(hotelId)) {
-    return json({
-      error: "Invalid hotel workspace."
-    }, 400, cors);
+    return json({ error: "Invalid hotel workspace." }, 400, cors);
   }
 
   const membershipQuery = new URLSearchParams({
@@ -488,9 +1348,7 @@ async function submitLicensePayment(request, env, cors) {
   const hotel = hotels?.[0];
 
   if (!hotel) {
-    return json({
-      error: "Hotel workspace not found."
-    }, 404, cors);
+    return json({ error: "Hotel workspace not found." }, 404, cors);
   }
 
   if (hotel.license_status === "active") {
@@ -499,13 +1357,7 @@ async function submitLicensePayment(request, env, cors) {
     }, 409, cors);
   }
 
-  const allowedPaymentStatuses = [
-    "pending",
-    "trialing",
-    "expired"
-  ];
-
-  if (!allowedPaymentStatuses.includes(hotel.license_status)) {
+  if (!["pending", "trialing", "expired"].includes(hotel.license_status)) {
     return json({
       error: "This hotel is not currently eligible for licence payment."
     }, 409, cors);
@@ -614,10 +1466,7 @@ async function getLicensePaymentStatus(request, env, cors) {
   if (auth.error) return auth.error;
 
   const url = new URL(request.url);
-  const hotelId = cleanText(
-    url.searchParams.get("hotel_id"),
-    50
-  );
+  const hotelId = cleanText(url.searchParams.get("hotel_id"), 50);
 
   if (!isValidUuid(hotelId)) {
     return json({
@@ -770,22 +1619,16 @@ async function verifyLicensePayment(request, env, cors) {
   const auth = await requireSuperAdmin(request, env, cors);
   if (auth.error) return auth.error;
 
-  let body;
+  const body = await readJsonBody(request);
 
-  try {
-    body = await request.json();
-  } catch {
-    return json({
-      error: "Invalid verification request."
-    }, 400, cors);
+  if (!body) {
+    return json({ error: "Invalid verification request." }, 400, cors);
   }
 
   const paymentId = cleanText(body.payment_id, 50);
 
   if (!isValidUuid(paymentId)) {
-    return json({
-      error: "Invalid payment ID."
-    }, 400, cors);
+    return json({ error: "Invalid payment ID." }, 400, cors);
   }
 
   if (body.bank_credit_confirmed !== true) {
@@ -814,7 +1657,7 @@ async function verifyLicensePayment(request, env, cors) {
   }
 
   if (
-    payment.amount_ngn !== LICENSE_FEE ||
+    Number(payment.amount_ngn) !== LICENSE_FEE ||
     payment.currency !== "NGN" ||
     payment.gateway !== "manual_bank_transfer"
   ) {
@@ -866,14 +1709,10 @@ async function rejectLicensePayment(request, env, cors) {
   const auth = await requireSuperAdmin(request, env, cors);
   if (auth.error) return auth.error;
 
-  let body;
+  const body = await readJsonBody(request);
 
-  try {
-    body = await request.json();
-  } catch {
-    return json({
-      error: "Invalid rejection request."
-    }, 400, cors);
+  if (!body) {
+    return json({ error: "Invalid rejection request." }, 400, cors);
   }
 
   const paymentId = cleanText(body.payment_id, 50);
@@ -919,7 +1758,7 @@ async function rejectLicensePayment(request, env, cors) {
 }
 
 // =====================================================
-// HOSPIQ API ROUTER AND FRONTEND
+// API ROUTER
 // =====================================================
 
 export default {
@@ -965,9 +1804,7 @@ export default {
       if (pathname === "/api/register") {
         if (method !== "POST") {
           return json({
-            error: "Registration endpoint requires POST.",
-            received_path: pathname,
-            received_method: method
+            error: "Registration endpoint requires POST."
           }, 405, cors);
         }
 
@@ -1033,7 +1870,6 @@ export default {
               ? workspaces[0].license
               : null
           }, 200, cors);
-
         } catch (error) {
           console.error("Workspace diagnostic:", {
             name: error?.name || "Error",
@@ -1050,6 +1886,115 @@ export default {
             }
           }, 500, cors);
         }
+      }
+
+      // ROOMS AND CATEGORIES: AUTHENTICATION
+      const isRoomRoute =
+        pathname === "/api/rooms" ||
+        pathname.startsWith("/api/rooms/") ||
+        pathname === "/api/room-categories" ||
+        pathname.startsWith("/api/room-categories/");
+
+      if (isRoomRoute) {
+        const missing = missingEnvironment(env, [
+          "SUPABASE_URL",
+          "SUPABASE_ANON_KEY",
+          "SUPABASE_SERVICE_ROLE_KEY"
+        ]);
+
+        if (missing.length) {
+          return json({
+            error: "Rooms service is not configured."
+          }, 503, cors);
+        }
+
+        const auth = await requireUser(request, env, cors);
+
+        if (auth.error) return auth.error;
+
+        const user = auth.user;
+
+        // ROOM CATEGORIES
+        if (pathname === "/api/room-categories") {
+          if (method === "GET") {
+            return await listRoomCategories(request, env, cors, user);
+          }
+
+          if (method === "POST") {
+            return await createRoomCategory(request, env, cors, user);
+          }
+
+          return json({
+            error: "Method not allowed for room categories."
+          }, 405, cors);
+        }
+
+        const categoryMatch = pathname.match(
+          /^\/api\/room-categories\/([0-9a-f-]+)$/i
+        );
+
+        if (categoryMatch) {
+          const categoryId = categoryMatch[1];
+
+          if (method === "PATCH") {
+            return await updateRoomCategory(
+              request, env, cors, user, categoryId
+            );
+          }
+
+          if (method === "DELETE") {
+            return await deleteRoomCategory(
+              request, env, cors, user, categoryId
+            );
+          }
+
+          return json({
+            error: "Method not allowed for this category."
+          }, 405, cors);
+        }
+
+        // ROOMS
+        if (pathname === "/api/rooms") {
+          if (method === "GET") {
+            return await listRooms(request, env, cors, user);
+          }
+
+          if (method === "POST") {
+            return await createRoom(request, env, cors, user);
+          }
+
+          return json({
+            error: "Method not allowed for rooms."
+          }, 405, cors);
+        }
+
+        const roomMatch = pathname.match(
+          /^\/api\/rooms\/([0-9a-f-]+)$/
+        );
+
+        if (roomMatch) {
+          const roomId = roomMatch[1];
+
+          if (method === "PATCH") {
+            return await updateRoom(
+              request, env, cors, user, roomId
+            );
+          }
+
+          if (method === "DELETE") {
+            return await deleteRoom(
+              request, env, cors, user, roomId
+            );
+          }
+
+          return json({
+            error: "Method not allowed for this room."
+          }, 405, cors);
+        }
+
+        return json({
+          error: "Rooms endpoint not found."
+        }, 404, cors);
       }
 
       // LICENCE PAYMENT CONFIGURATION
@@ -1173,6 +2118,32 @@ export default {
         status: error?.status || null,
         code: error?.code || null
       });
+
+      if (error instanceof SupabaseError) {
+        if (error.code === "23505") {
+          return json({
+            error: "A record with these details already exists."
+          }, 409, cors);
+        }
+
+        if (error.code === "23503") {
+          return json({
+            error: "This record is linked to other hotel records and cannot be removed."
+          }, 409, cors);
+        }
+
+        if (error.code === "23514") {
+          return json({
+            error: "The supplied information does not meet the database validation rules."
+          }, 400, cors);
+        }
+
+        if (error.code === "P0001") {
+          return json({
+            error: "This operation is blocked because the room has an active booking."
+          }, 409, cors);
+        }
+      }
 
       return json({
         error: "An unexpected backend error occurred. Please try again."
