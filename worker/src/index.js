@@ -435,7 +435,9 @@ function checkManagementPermission(access) {
 }
 
 function checkRoomPermission(access, body, isCreate = false) {
-  if (access.membership.role === "receptionist") {
+  const role = access.membership.role;
+
+  if (role === "receptionist") {
     if (isCreate) {
       return {
         error: "Receptionists cannot create rooms.",
@@ -458,50 +460,18 @@ function checkRoomPermission(access, body, isCreate = false) {
         status: 403
       };
     }
+
+    if (!requireOperationalAccess(access)) {
+      return {
+        error: "Your hotel licence or free trial has expired. Renew your licence to make changes.",
+        status: 403
+      };
+    }
+
+    return null;
   }
 
   return checkManagementPermission(access);
-}
-
-// =====================================================
-// REQUEST BODY
-// =====================================================
-
-async function readJsonBody(request) {
-  try {
-    const body = await request.json();
-
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return null;
-    }
-
-    return body;
-  } catch {
-    return null;
-  }
-}
-
-function parsePrice(value, allowNull = false) {
-  if (allowNull && (value === null || value === "")) {
-    return { valid: true, value: null };
-  }
-
-  if (
-    value === undefined ||
-    value === null ||
-    value === "" ||
-    (typeof value !== "number" && typeof value !== "string")
-  ) {
-    return { valid: false };
-  }
-
-  const number = Number(value);
-
-  if (!Number.isFinite(number) || number < 0) {
-    return { valid: false };
-  }
-
-  return { valid: true, value: number };
 }
 
 // =====================================================
