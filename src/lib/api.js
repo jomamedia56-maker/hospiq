@@ -1,7 +1,6 @@
 
 import { supabase } from "./supabase";
 
-// Use the configured API URL or the current HOSPIQ website domain.
 const API_URL = (
   import.meta.env.VITE_API_URL ||
   window.location.origin
@@ -12,7 +11,6 @@ const REQUEST_TIMEOUT = 30000;
 export class ApiError extends Error {
   constructor(message, status = 0, data = null) {
     super(message);
-
     this.name = "ApiError";
     this.status = status;
     this.data = data;
@@ -22,9 +20,7 @@ export class ApiError extends Error {
 
 async function getAccessToken() {
   if (!supabase) {
-    throw new ApiError(
-      "Authentication is not configured."
-    );
+    throw new ApiError("Authentication is not configured.");
   }
 
   const { data, error } = await supabase.auth.getSession();
@@ -51,9 +47,7 @@ async function parseResponse(response) {
   const contentType =
     response.headers.get("content-type") || "";
 
-  if (response.status === 204) {
-    return null;
-  }
+  if (response.status === 204) return null;
 
   if (contentType.includes("application/json")) {
     try {
@@ -100,13 +94,10 @@ export async function apiRequest(
     !endpoint.startsWith("/") ||
     endpoint.startsWith("//")
   ) {
-    throw new ApiError(
-      "Invalid HOSPIQ API endpoint."
-    );
+    throw new ApiError("Invalid HOSPIQ API endpoint.");
   }
 
   const token = await getAccessToken();
-
   const controller = new AbortController();
 
   const timeoutId = setTimeout(() => {
@@ -114,24 +105,21 @@ export async function apiRequest(
   }, timeout);
 
   try {
-    const response = await fetch(
-      `${API_URL}${endpoint}`,
-      {
-        method,
-        headers: {
-          Accept: "application/json",
-          ...headers,
-          Authorization: `Bearer ${token}`,
-          ...(body !== undefined
-            ? { "Content-Type": "application/json" }
-            : {})
-        },
+    const response = await fetch(`${API_URL}${endpoint}`, {
+      method,
+      headers: {
+        Accept: "application/json",
+        ...headers,
+        Authorization: `Bearer ${token}`,
         ...(body !== undefined
-          ? { body: JSON.stringify(body) }
-          : {}),
-        signal: controller.signal
-      }
-    );
+          ? { "Content-Type": "application/json" }
+          : {})
+      },
+      ...(body !== undefined
+        ? { body: JSON.stringify(body) }
+        : {}),
+      signal: controller.signal
+    });
 
     const result = await parseResponse(response);
 
@@ -145,9 +133,7 @@ export async function apiRequest(
 
     return result;
   } catch (err) {
-    if (err instanceof ApiError) {
-      throw err;
-    }
+    if (err instanceof ApiError) throw err;
 
     if (err.name === "AbortError") {
       throw new ApiError(
@@ -163,22 +149,126 @@ export async function apiRequest(
   }
 }
 
+// ==========================================
+// WORKSPACE
+// ==========================================
+
 export async function getMyWorkspace() {
   return apiRequest("/api/me");
 }
 
+// ==========================================
+// ROOMS
+// ==========================================
+
+export async function getRooms(hotelId) {
+  if (!hotelId) {
+    throw new ApiError("Hotel ID is required.");
+  }
+
+  return apiRequest(
+    `/api/rooms?hotel_id=${encodeURIComponent(hotelId)}`
+  );
+}
+
+export async function createRoom(roomData) {
+  return apiRequest("/api/rooms", {
+    method: "POST",
+    body: roomData
+  });
+}
+
+export async function updateRoom(roomId, roomData) {
+  if (!roomId) {
+    throw new ApiError("Room ID is required.");
+  }
+
+  return apiRequest(
+    `/api/rooms/${encodeURIComponent(roomId)}`,
+    {
+      method: "PATCH",
+      body: roomData
+    }
+  );
+}
+
+export async function deleteRoom(roomId) {
+  if (!roomId) {
+    throw new ApiError("Room ID is required.");
+  }
+
+  return apiRequest(
+    `/api/rooms/${encodeURIComponent(roomId)}`,
+    {
+      method: "DELETE"
+    }
+  );
+}
+
+// ==========================================
+// ROOM CATEGORIES
+// ==========================================
+
+export async function getRoomCategories(hotelId) {
+  if (!hotelId) {
+    throw new ApiError("Hotel ID is required.");
+  }
+
+  return apiRequest(
+    `/api/room-categories?hotel_id=${encodeURIComponent(hotelId)}`
+  );
+}
+
+export async function createRoomCategory(categoryData) {
+  return apiRequest("/api/room-categories", {
+    method: "POST",
+    body: categoryData
+  });
+}
+
+export async function updateRoomCategory(
+  categoryId,
+  categoryData
+) {
+  if (!categoryId) {
+    throw new ApiError("Room category ID is required.");
+  }
+
+  return apiRequest(
+    `/api/room-categories/${encodeURIComponent(categoryId)}`,
+    {
+      method: "PATCH",
+      body: categoryData
+    }
+  );
+}
+
+export async function deleteRoomCategory(categoryId) {
+  if (!categoryId) {
+    throw new ApiError("Room category ID is required.");
+  }
+
+  return apiRequest(
+    `/api/room-categories/${encodeURIComponent(categoryId)}`,
+    {
+      method: "DELETE"
+    }
+  );
+}
+
+// ==========================================
+// API HEALTH
+// ==========================================
+
 export async function checkApiHealth() {
   try {
-    const response = await fetch(
-      `${API_URL}/api/health`,
-      {
-        method: "GET",
-        headers: {
-          Accept: "application/json"
-        },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT)
-      }
-    );
+    const response = await fetch(`${API_URL}/api/health`, {
+      method: "GET",
+      headers: {
+        Accept: "application/json"
+      },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT)
+    });
 
     const result = await parseResponse(response);
 
@@ -192,9 +282,7 @@ export async function checkApiHealth() {
 
     return result;
   } catch (err) {
-    if (err instanceof ApiError) {
-      throw err;
-    }
+    if (err instanceof ApiError) throw err;
 
     throw new ApiError(
       "HOSPIQ backend health check failed."
