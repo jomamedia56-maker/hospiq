@@ -28,6 +28,7 @@ import {
 
 import { useAuth } from "../context/AuthContext";
 import { useWorkspace } from "../context/WorkspaceContext";
+import Rooms from "./Rooms";
 
 import "./Dashboard.css";
 
@@ -152,6 +153,11 @@ export default function Dashboard() {
     navigate("/subscription");
   }
 
+  function navigateToPage(page) {
+    setActivePage(page);
+    setSidebarOpen(false);
+  }
+
   return (
     <div className="hospiq-dashboard">
       <AnimatePresence>
@@ -202,10 +208,7 @@ export default function Dashboard() {
                 className={`dashboard-nav-item ${
                   active ? "active" : ""
                 }`}
-                onClick={() => {
-                  setActivePage(item.label);
-                  setSidebarOpen(false);
-                }}
+                onClick={() => navigateToPage(item.label)}
               >
                 <Icon size={19} strokeWidth={2} />
                 <span>{item.label}</span>
@@ -228,7 +231,9 @@ export default function Dashboard() {
           >
             <Sparkles size={19} />
             <h4>Manage Your Licence</h4>
-            <p>View your trial, activation status and licence details.</p>
+            <p>
+              View your trial, activation status and licence details.
+            </p>
             <span className="dashboard-licence-link">
               View licence <ArrowUpRight size={15} />
             </span>
@@ -315,289 +320,297 @@ export default function Dashboard() {
         </header>
 
         <div className="dashboard-content">
-          <motion.section
-            className="dashboard-welcome"
-            initial={{ opacity: 0, y: 22 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6 }}
-          >
-            <div>
-              <span className="dashboard-welcome-label">
-                <Sparkles size={14} />
-                YOUR HOSPITALITY CONTROL CENTRE
-              </span>
-
-              <h2>
-                Welcome back, {fullName.split(" ")[0]}.
-              </h2>
-
-              <p>
-                Here's what's happening in your hotel today.
-              </p>
-            </div>
-
-            <motion.div
-              className="dashboard-welcome-decoration"
-              animate={{
-                y: [0, -8, 0],
-                rotate: [0, 3, 0]
-              }}
-              transition={{
-                duration: 4,
-                repeat: Infinity
-              }}
-            >
-              <Building2 size={65} />
-            </motion.div>
-          </motion.section>
-
-          <section className="dashboard-hotel-strip">
-            <div className="dashboard-hotel-icon">
-              <Building2 size={22} />
-            </div>
-
-            <div>
-              <span>ACTIVE HOTEL WORKSPACE</span>
-              <h3>{hotelName}</h3>
-            </div>
-
-            <div className="dashboard-workspace-status">
-              <span />
-              Workspace
-            </div>
-          </section>
-
-          {error && (
-            <div className="dashboard-error">
-              Workspace information could not be loaded: {error}
-
-              <button onClick={refreshWorkspace}>
-                <RefreshCw size={15} />
-                Retry
-              </button>
-            </div>
-          )}
-
-          {!loading && !error && workspaces.length > 1 && (
-            <div className="dashboard-error">
-              You have multiple hotel workspaces. Workspace selection
-              will be available in a future update.
-              <button onClick={openSubscription}>
-                View workspaces
-              </button>
-            </div>
-          )}
-
-          {!loading && !error && workspaces.length === 0 && (
-            <div className="dashboard-error">
-              Your hotel workspace has not been found yet.
-              Please refresh your workspace information.
-              <button onClick={refreshWorkspace}>
-                <RefreshCw size={15} />
-                Refresh
-              </button>
-            </div>
-          )}
-
-          {!loading && !error && workspaces.length === 1 && (
-            <motion.section
-              className="dashboard-license-banner"
-              initial={{ opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-            >
-              <div className="dashboard-license-icon">
-                {licenseActive ? (
-                  <ShieldCheck size={23} />
-                ) : licenseExpired ? (
-                  <AlertTriangle size={23} />
-                ) : (
-                  <Clock3 size={23} />
-                )}
-              </div>
-
-              <div className="dashboard-license-info">
-                <span>HOTEL LICENCE STATUS</span>
-
-                <h3>{licenseLabel}</h3>
-
-                <p>
-                  {licenseActive
-                    ? "Your hotel workspace licence is active."
-                    : licenseExpired
-                      ? "Your free trial has ended. Activate your licence to restore operational access."
-                      : trialActive
-                        ? `${trialDays} ${trialDays === 1 ? "day" : "days"} remaining in your free trial.`
-                        : "Your licence information is currently unavailable. Please check your workspace."}
-                </p>
-              </div>
-
-              <button
-                className="dashboard-license-button"
-                onClick={openSubscription}
+          {activePage === "Rooms" ? (
+            <Rooms />
+          ) : (
+            <>
+              <motion.section
+                className="dashboard-welcome"
+                initial={{ opacity: 0, y: 22 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.6 }}
               >
-                {licenseActive ? "View Licence" : "Manage Licence"}
-                <ArrowUpRight size={16} />
-              </button>
-            </motion.section>
-          )}
+                <div>
+                  <span className="dashboard-welcome-label">
+                    <Sparkles size={14} />
+                    YOUR HOSPITALITY CONTROL CENTRE
+                  </span>
 
-          <section className="dashboard-section-heading">
-            <div>
-              <h3>Hotel Overview</h3>
-              <p>Your operational summary at a glance.</p>
-            </div>
+                  <h2>
+                    Welcome back, {fullName.split(" ")[0]}.
+                  </h2>
 
-            <span className="dashboard-date-label">
-              <Clock3 size={15} />
-              Live overview
-            </span>
-          </section>
+                  <p>
+                    Here's what's happening in your hotel today.
+                  </p>
+                </div>
 
-          <section className="dashboard-stats-grid">
-            {stats.map((stat, index) => {
-              const Icon = stat.icon;
-
-              return (
-                <motion.article
-                  key={stat.title}
-                  className="dashboard-stat-card"
-                  initial={{ opacity: 0, y: 25 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{
-                    delay: index * 0.1,
-                    duration: 0.5
+                <motion.div
+                  className="dashboard-welcome-decoration"
+                  animate={{
+                    y: [0, -8, 0],
+                    rotate: [0, 3, 0]
                   }}
-                  whileHover={{ y: -5 }}
+                  transition={{
+                    duration: 4,
+                    repeat: Infinity
+                  }}
                 >
-                  <div className="dashboard-stat-top">
-                    <div className="dashboard-stat-icon">
-                      <Icon size={21} />
-                    </div>
+                  <Building2 size={65} />
+                </motion.div>
+              </motion.section>
 
-                    <ArrowUpRight size={17} />
+              <section className="dashboard-hotel-strip">
+                <div className="dashboard-hotel-icon">
+                  <Building2 size={22} />
+                </div>
+
+                <div>
+                  <span>ACTIVE HOTEL WORKSPACE</span>
+                  <h3>{hotelName}</h3>
+                </div>
+
+                <div className="dashboard-workspace-status">
+                  <span />
+                  Workspace
+                </div>
+              </section>
+
+              {error && (
+                <div className="dashboard-error">
+                  Workspace information could not be loaded: {error}
+
+                  <button onClick={refreshWorkspace}>
+                    <RefreshCw size={15} />
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {!loading && !error && workspaces.length > 1 && (
+                <div className="dashboard-error">
+                  You have multiple hotel workspaces. Workspace selection
+                  will be available in a future update.
+
+                  <button onClick={openSubscription}>
+                    View workspaces
+                  </button>
+                </div>
+              )}
+
+              {!loading && !error && workspaces.length === 0 && (
+                <div className="dashboard-error">
+                  Your hotel workspace has not been found yet.
+                  Please refresh your workspace information.
+
+                  <button onClick={refreshWorkspace}>
+                    <RefreshCw size={15} />
+                    Refresh
+                  </button>
+                </div>
+              )}
+
+              {!loading && !error && workspaces.length === 1 && (
+                <motion.section
+                  className="dashboard-license-banner"
+                  initial={{ opacity: 0, y: 18 }}
+                  animate={{ opacity: 1, y: 0 }}
+                >
+                  <div className="dashboard-license-icon">
+                    {licenseActive ? (
+                      <ShieldCheck size={23} />
+                    ) : licenseExpired ? (
+                      <AlertTriangle size={23} />
+                    ) : (
+                      <Clock3 size={23} />
+                    )}
                   </div>
 
-                  <p>{stat.title}</p>
+                  <div className="dashboard-license-info">
+                    <span>HOTEL LICENCE STATUS</span>
 
-                  <h2>{loading ? "..." : stat.value}</h2>
+                    <h3>{licenseLabel}</h3>
 
-                  <span>{stat.detail}</span>
-                </motion.article>
-              );
-            })}
-          </section>
+                    <p>
+                      {licenseActive
+                        ? "Your hotel workspace licence is active."
+                        : licenseExpired
+                          ? "Your free trial has ended. Activate your licence to restore operational access."
+                          : trialActive
+                            ? `${trialDays} ${trialDays === 1 ? "day" : "days"} remaining in your free trial.`
+                            : "Your licence information is currently unavailable. Please check your workspace."}
+                    </p>
+                  </div>
 
-          <section className="dashboard-lower-grid">
-            <div className="dashboard-panel dashboard-activity-panel">
-              <div className="dashboard-panel-heading">
+                  <button
+                    className="dashboard-license-button"
+                    onClick={openSubscription}
+                  >
+                    {licenseActive ? "View Licence" : "Manage Licence"}
+                    <ArrowUpRight size={16} />
+                  </button>
+                </motion.section>
+              )}
+
+              <section className="dashboard-section-heading">
                 <div>
-                  <h3>Recent Activity</h3>
-                  <p>Keep track of your hotel operations.</p>
+                  <h3>Hotel Overview</h3>
+                  <p>Your operational summary at a glance.</p>
                 </div>
 
-                <Clock3 size={19} />
-              </div>
+                <span className="dashboard-date-label">
+                  <Clock3 size={15} />
+                  Live overview
+                </span>
+              </section>
 
-              <div className="dashboard-empty-state">
-                <div>
-                  <CalendarDays size={30} />
+              <section className="dashboard-stats-grid">
+                {stats.map((stat, index) => {
+                  const Icon = stat.icon;
+
+                  return (
+                    <motion.article
+                      key={stat.title}
+                      className="dashboard-stat-card"
+                      initial={{ opacity: 0, y: 25 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        delay: index * 0.1,
+                        duration: 0.5
+                      }}
+                      whileHover={{ y: -5 }}
+                    >
+                      <div className="dashboard-stat-top">
+                        <div className="dashboard-stat-icon">
+                          <Icon size={21} />
+                        </div>
+
+                        <ArrowUpRight size={17} />
+                      </div>
+
+                      <p>{stat.title}</p>
+
+                      <h2>{loading ? "..." : stat.value}</h2>
+
+                      <span>{stat.detail}</span>
+                    </motion.article>
+                  );
+                })}
+              </section>
+
+              <section className="dashboard-lower-grid">
+                <div className="dashboard-panel dashboard-activity-panel">
+                  <div className="dashboard-panel-heading">
+                    <div>
+                      <h3>Recent Activity</h3>
+                      <p>Keep track of your hotel operations.</p>
+                    </div>
+
+                    <Clock3 size={19} />
+                  </div>
+
+                  <div className="dashboard-empty-state">
+                    <div>
+                      <CalendarDays size={30} />
+                    </div>
+
+                    <h4>Activity will appear here</h4>
+
+                    <p>
+                      Guest check-ins, bookings and payments
+                      will appear once your workspace is connected.
+                    </p>
+                  </div>
                 </div>
 
-                <h4>Activity will appear here</h4>
+                <div className="dashboard-panel dashboard-quick-panel">
+                  <div className="dashboard-panel-heading">
+                    <div>
+                      <h3>Quick Actions</h3>
+                      <p>Access important operations.</p>
+                    </div>
 
-                <p>
-                  Guest check-ins, bookings and payments
-                  will appear once your workspace is connected.
-                </p>
-              </div>
-            </div>
+                    <Sparkles size={19} />
+                  </div>
 
-            <div className="dashboard-panel dashboard-quick-panel">
-              <div className="dashboard-panel-heading">
-                <div>
-                  <h3>Quick Actions</h3>
-                  <p>Access important operations.</p>
+                  <button
+                    className="dashboard-quick-action"
+                    onClick={() => navigateToPage("Bookings")}
+                  >
+                    <span className="quick-action-icon blue">
+                      <Plus size={19} />
+                    </span>
+                    <span>
+                      <strong>New Booking</strong>
+                      <small>Register a guest reservation</small>
+                    </span>
+                    <ArrowUpRight size={17} />
+                  </button>
+
+                  <button
+                    className="dashboard-quick-action"
+                    onClick={() => navigateToPage("Rooms")}
+                  >
+                    <span className="quick-action-icon gold">
+                      <BedDouble size={19} />
+                    </span>
+                    <span>
+                      <strong>Manage Rooms</strong>
+                      <small>View hotel room inventory</small>
+                    </span>
+                    <ArrowUpRight size={17} />
+                  </button>
+
+                  <button
+                    className="dashboard-quick-action"
+                    onClick={() => navigateToPage("Guests")}
+                  >
+                    <span className="quick-action-icon green">
+                      <Users size={19} />
+                    </span>
+                    <span>
+                      <strong>Guest Records</strong>
+                      <small>View registered hotel guests</small>
+                    </span>
+                    <ArrowUpRight size={17} />
+                  </button>
+
+                  <button
+                    className="dashboard-quick-action"
+                    onClick={() => navigateToPage("Payments")}
+                  >
+                    <span className="quick-action-icon purple">
+                      <CreditCard size={19} />
+                    </span>
+                    <span>
+                      <strong>Record Payment</strong>
+                      <small>Manage guest payments</small>
+                    </span>
+                    <ArrowUpRight size={17} />
+                  </button>
+
+                  <button
+                    className="dashboard-quick-action"
+                    onClick={openSubscription}
+                  >
+                    <span className="quick-action-icon blue">
+                      <ShieldCheck size={19} />
+                    </span>
+                    <span>
+                      <strong>Hotel Licence</strong>
+                      <small>Manage trial and activation</small>
+                    </span>
+                    <ArrowUpRight size={17} />
+                  </button>
                 </div>
+              </section>
 
-                <Sparkles size={19} />
-              </div>
-
-              <button
-                className="dashboard-quick-action"
-                onClick={() => setActivePage("Bookings")}
-              >
-                <span className="quick-action-icon blue">
-                  <Plus size={19} />
-                </span>
-                <span>
-                  <strong>New Booking</strong>
-                  <small>Register a guest reservation</small>
-                </span>
-                <ArrowUpRight size={17} />
-              </button>
-
-              <button
-                className="dashboard-quick-action"
-                onClick={() => setActivePage("Rooms")}
-              >
-                <span className="quick-action-icon gold">
-                  <BedDouble size={19} />
-                </span>
-                <span>
-                  <strong>Manage Rooms</strong>
-                  <small>View hotel room inventory</small>
-                </span>
-                <ArrowUpRight size={17} />
-              </button>
-
-              <button
-                className="dashboard-quick-action"
-                onClick={() => setActivePage("Guests")}
-              >
-                <span className="quick-action-icon green">
-                  <Users size={19} />
-                </span>
-                <span>
-                  <strong>Guest Records</strong>
-                  <small>View registered hotel guests</small>
-                </span>
-                <ArrowUpRight size={17} />
-              </button>
-
-              <button
-                className="dashboard-quick-action"
-                onClick={() => setActivePage("Payments")}
-              >
-                <span className="quick-action-icon purple">
-                  <CreditCard size={19} />
-                </span>
-                <span>
-                  <strong>Record Payment</strong>
-                  <small>Manage guest payments</small>
-                </span>
-                <ArrowUpRight size={17} />
-              </button>
-
-              <button
-                className="dashboard-quick-action"
-                onClick={openSubscription}
-              >
-                <span className="quick-action-icon blue">
-                  <ShieldCheck size={19} />
-                </span>
-                <span>
-                  <strong>Hotel Licence</strong>
-                  <small>Manage trial and activation</small>
-                </span>
-                <ArrowUpRight size={17} />
-              </button>
-            </div>
-          </section>
-
-          <footer className="dashboard-footer">
-            <span>HOSPIQ HOTEL MANAGEMENT SYSTEM</span>
-            <span>Powered by JOMA'S MEDIA</span>
-          </footer>
+              <footer className="dashboard-footer">
+                <span>HOSPIQ HOTEL MANAGEMENT SYSTEM</span>
+                <span>Powered by JOMA'S MEDIA</span>
+              </footer>
+            </>
+          )}
         </div>
       </main>
     </div>
