@@ -2,42 +2,22 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  BedDouble,
-  Plus,
-  Search,
-  RefreshCw,
-  Pencil,
-  Trash2,
-  X,
-  Layers3,
-  CheckCircle2,
-  AlertCircle,
-  ChevronDown,
-  DoorOpen,
-  Settings2
+  BedDouble, Plus, Search, RefreshCw, Pencil, Trash2, X,
+  Layers3, CheckCircle2, AlertCircle, ChevronDown, DoorOpen,
+  Settings2, Hash, Type, Building2
 } from "lucide-react";
 
 import { useWorkspace } from "../context/WorkspaceContext";
-
 import {
-  getRooms,
-  createRoom,
-  updateRoom,
-  deleteRoom,
-  getRoomCategories,
-  createRoomCategory
+  getRooms, createRoom, updateRoom, deleteRoom,
+  getRoomCategories, createRoomCategory
 } from "../lib/api";
 
 import "./Rooms.css";
 
 const ROOM_STATUSES = [
-  "available",
-  "reserved",
-  "occupied",
-  "checkout_pending",
-  "cleaning",
-  "maintenance",
-  "deactivated"
+  "available", "reserved", "occupied", "checkout_pending",
+  "cleaning", "maintenance", "deactivated"
 ];
 
 const STATUS_LABELS = {
@@ -68,18 +48,17 @@ const EMPTY_CATEGORY = {
 function extractList(result, key) {
   if (Array.isArray(result)) return result;
   if (Array.isArray(result?.[key])) return result[key];
+  if (Array.isArray(result?.room_categories)) return result.room_categories;
   if (Array.isArray(result?.data)) return result.data;
   return [];
 }
 
 function formatPrice(value) {
-  const amount = Number(value || 0);
-
   return new Intl.NumberFormat("en-NG", {
     style: "currency",
     currency: "NGN",
     maximumFractionDigits: 2
-  }).format(amount);
+  }).format(Number(value || 0));
 }
 
 function getRoomPrice(room) {
@@ -90,43 +69,26 @@ function getRoomPrice(room) {
   }
 
   return room.room_categories?.default_price ??
-    room.category?.default_price ??
-    0;
+    room.category?.default_price ?? 0;
 }
 
 function getCategoryName(room, categories) {
-  return (
-    room.room_categories?.name ||
+  return room.room_categories?.name ||
     room.category?.name ||
-    categories.find(
-      category => category.id === room.category_id
-    )?.name ||
-    "Unassigned category"
-  );
+    categories.find(item => item.id === room.category_id)?.name ||
+    "Unassigned category";
 }
 
 export default function Rooms() {
   const { workspaceResponse } = useWorkspace();
 
   const workspaces = workspaceResponse?.workspaces || [];
-
-  const workspace =
-    workspaces.length === 1 ? workspaces[0] : null;
-
-  const hotel =
-    workspace?.hotel ||
-    workspaceResponse?.hotel ||
-    {};
-
-  const hotelId =
-    hotel.id ||
-    workspace?.hotel_id ||
-    workspace?.id ||
-    "";
+  const workspace = workspaces.length === 1 ? workspaces[0] : null;
+  const hotel = workspace?.hotel || workspaceResponse?.hotel || {};
+  const hotelId = hotel.id || workspace?.hotel_id || workspace?.id || "";
 
   const [rooms, setRooms] = useState([]);
   const [categories, setCategories] = useState([]);
-
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -138,8 +100,8 @@ export default function Rooms() {
 
   const [showRoomModal, setShowRoomModal] = useState(false);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
-
   const [editingRoom, setEditingRoom] = useState(null);
+  const [identifierType, setIdentifierType] = useState("number");
 
   const [roomForm, setRoomForm] = useState(EMPTY_ROOM);
   const [categoryForm, setCategoryForm] = useState(EMPTY_CATEGORY);
@@ -147,9 +109,7 @@ export default function Rooms() {
   const loadData = useCallback(async () => {
     if (!hotelId) {
       setLoading(false);
-      setError(
-        "No active hotel workspace was found. Please refresh your workspace."
-      );
+      setError("No active hotel workspace was found. Please refresh your workspace.");
       return;
     }
 
@@ -163,13 +123,9 @@ export default function Rooms() {
       ]);
 
       setRooms(extractList(roomResult, "rooms"));
-      setCategories(
-        extractList(categoryResult, "categories")
-      );
+      setCategories(extractList(categoryResult, "categories"));
     } catch (err) {
-      setError(
-        err.message || "Unable to load your hotel rooms."
-      );
+      setError(err.message || "Unable to load your hotel rooms.");
     } finally {
       setLoading(false);
     }
@@ -181,87 +137,63 @@ export default function Rooms() {
 
   const filteredRooms = useMemo(() => {
     return rooms.filter(room => {
-      const roomNumber = String(room.room_number || "")
-        .toLowerCase();
+      const identifier = String(room.room_number || "").toLowerCase();
+      const categoryName = getCategoryName(room, categories).toLowerCase();
+      const query = search.toLowerCase();
 
-      const categoryName = getCategoryName(
-        room,
-        categories
-      ).toLowerCase();
-
-      const searchMatch =
-        roomNumber.includes(search.toLowerCase()) ||
-        categoryName.includes(search.toLowerCase());
-
-      const statusMatch =
-        statusFilter === "all" ||
-        room.status === statusFilter;
-
-      const categoryMatch =
-        categoryFilter === "all" ||
-        room.category_id === categoryFilter;
-
-      return searchMatch && statusMatch && categoryMatch;
+      return (
+        (identifier.includes(query) || categoryName.includes(query)) &&
+        (statusFilter === "all" || room.status === statusFilter) &&
+        (categoryFilter === "all" || room.category_id === categoryFilter)
+      );
     });
   }, [rooms, categories, search, statusFilter, categoryFilter]);
 
   const roomStats = useMemo(() => ({
     total: rooms.length,
-    available: rooms.filter(
-      room => room.status === "available"
-    ).length,
-    occupied: rooms.filter(
-      room => room.status === "occupied"
-    ).length,
-    maintenance: rooms.filter(
-      room =>
-        room.status === "maintenance" ||
-        room.status === "cleaning"
+    available: rooms.filter(room => room.status === "available").length,
+    occupied: rooms.filter(room => room.status === "occupied").length,
+    maintenance: rooms.filter(room =>
+      room.status === "maintenance" || room.status === "cleaning"
     ).length
   }), [rooms]);
 
   function notify(message) {
     setSuccess(message);
     setError("");
-
-    window.setTimeout(() => {
-      setSuccess("");
-    }, 3500);
+    window.setTimeout(() => setSuccess(""), 3500);
   }
 
   function openCreateRoom() {
     setEditingRoom(null);
-
+    setIdentifierType("number");
     setRoomForm({
       ...EMPTY_ROOM,
       category_id: categories[0]?.id || ""
     });
-
+    setError("");
     setShowRoomModal(true);
   }
 
   function openEditRoom(room) {
     setEditingRoom(room);
-
+    setIdentifierType("number");
     setRoomForm({
       room_number: room.room_number || "",
       category_id: room.category_id || "",
       floor: room.floor || "",
-      price_override:
-        room.price_override === null ||
-        room.price_override === undefined
-          ? ""
-          : String(room.price_override),
+      price_override: room.price_override == null
+        ? ""
+        : String(room.price_override),
       status: room.status || "available",
       notes: room.notes || ""
     });
-
+    setError("");
     setShowRoomModal(true);
   }
 
   function closeRoomModal() {
     if (saving) return;
-
     setShowRoomModal(false);
     setEditingRoom(null);
     setRoomForm(EMPTY_ROOM);
@@ -280,22 +212,19 @@ export default function Rooms() {
       return;
     }
 
-    const roomNumber = roomForm.room_number.trim();
+    const identifier = roomForm.room_number.trim();
 
-    if (!roomNumber || roomNumber.length > 30) {
-      setError("Room number must contain 1 to 30 characters.");
+    if (!identifier || identifier.length > 30) {
+      setError("Enter a room name or number using 1 to 30 characters.");
       return;
     }
 
-    const priceOverride =
-      roomForm.price_override === ""
-        ? null
-        : Number(roomForm.price_override);
+    const priceOverride = roomForm.price_override === ""
+      ? null
+      : Number(roomForm.price_override);
 
-    if (
-      priceOverride !== null &&
-      (!Number.isFinite(priceOverride) || priceOverride < 0)
-    ) {
+    if (priceOverride !== null &&
+        (!Number.isFinite(priceOverride) || priceOverride < 0)) {
       setError("Enter a valid room price.");
       return;
     }
@@ -303,7 +232,7 @@ export default function Rooms() {
     const payload = {
       hotel_id: hotelId,
       category_id: roomForm.category_id,
-      room_number: roomNumber,
+      room_number: identifier,
       floor: roomForm.floor.trim() || null,
       price_override: priceOverride,
       status: roomForm.status,
@@ -316,13 +245,14 @@ export default function Rooms() {
     try {
       if (editingRoom) {
         await updateRoom(editingRoom.id, payload);
-        notify("Room updated successfully.");
+        notify("Room information updated successfully.");
       } else {
         await createRoom(payload);
-        notify("Room created successfully.");
+        notify("Room added successfully.");
       }
 
-      closeRoomModal();
+      setShowRoomModal(false);
+      setEditingRoom(null);
       await loadData();
     } catch (err) {
       setError(err.message || "Unable to save room.");
@@ -333,21 +263,14 @@ export default function Rooms() {
 
   async function handleStatusChange(room, status) {
     if (room.status === status) return;
-
     setError("");
 
     try {
       await updateRoom(room.id, { status });
-
-      setRooms(current =>
-        current.map(item =>
-          item.id === room.id
-            ? { ...item, status }
-            : item
-        )
-      );
-
-      notify(`Room ${room.room_number} status updated.`);
+      setRooms(current => current.map(item =>
+        item.id === room.id ? { ...item, status } : item
+      ));
+      notify(`${room.room_number} status updated.`);
     } catch (err) {
       setError(err.message || "Unable to update room status.");
     }
@@ -355,7 +278,7 @@ export default function Rooms() {
 
   async function handleDeleteRoom(room) {
     const confirmed = window.confirm(
-      `Delete room ${room.room_number}? This action cannot be undone.`
+      `Delete ${room.room_number}? This action cannot be undone.`
     );
 
     if (!confirmed) return;
@@ -364,12 +287,8 @@ export default function Rooms() {
 
     try {
       await deleteRoom(room.id);
-
-      setRooms(current =>
-        current.filter(item => item.id !== room.id)
-      );
-
-      notify(`Room ${room.room_number} deleted.`);
+      setRooms(current => current.filter(item => item.id !== room.id));
+      notify(`${room.room_number} deleted.`);
     } catch (err) {
       setError(err.message || "Unable to delete this room.");
     }
@@ -386,10 +305,7 @@ export default function Rooms() {
       return;
     }
 
-    if (
-      !Number.isFinite(defaultPrice) ||
-      defaultPrice < 0
-    ) {
+    if (!Number.isFinite(defaultPrice) || defaultPrice < 0) {
       setError("Enter a valid category price.");
       return;
     }
@@ -407,13 +323,10 @@ export default function Rooms() {
 
       setCategoryForm(EMPTY_CATEGORY);
       setShowCategoryModal(false);
-
       notify("Room category created successfully.");
       await loadData();
     } catch (err) {
-      setError(
-        err.message || "Unable to create room category."
-      );
+      setError(err.message || "Unable to create room category.");
     } finally {
       setSaving(false);
     }
@@ -421,40 +334,38 @@ export default function Rooms() {
 
   return (
     <div className="rooms-page">
-      <div className="rooms-page-header">
+      <motion.div
+        className="rooms-page-header"
+        initial={{ opacity: 0, y: 15 }}
+        animate={{ opacity: 1, y: 0 }}
+      >
         <div>
-          <span className="rooms-eyebrow">
-            HOTEL OPERATIONS
-          </span>
-
+          <span className="rooms-eyebrow">HOTEL OPERATIONS</span>
           <h2>Room Management</h2>
-
-          <p>
-            Manage your room inventory, categories and availability.
-          </p>
+          <p>Manage room inventory, room types, prices and availability.</p>
         </div>
 
         <div className="rooms-header-actions">
-          <button
-            className="rooms-secondary-button"
-            onClick={loadData}
-            disabled={loading}
-          >
-            <RefreshCw
-              size={17}
-              className={loading ? "rooms-spinning" : ""}
-            />
+          <button className="rooms-secondary-button" onClick={loadData} disabled={loading}>
+            <RefreshCw size={16} className={loading ? "rooms-spinning" : ""} />
             Refresh
           </button>
-
-          <button
-            className="rooms-primary-button"
-            onClick={openCreateRoom}
-            disabled={categories.length === 0}
-          >
-            <Plus size={18} />
-            Add Room
+          <button className="rooms-primary-button" onClick={openCreateRoom} disabled={categories.length === 0}>
+            <Plus size={17} /> Add Room
           </button>
+        </div>
+      </motion.div>
+
+      <div className="rooms-moving-strip">
+        <div className="rooms-moving-track">
+          {Array.from({ length: 2 }).map((_, index) => (
+            <div className="rooms-moving-group" key={index}>
+              <span>ROOM INVENTORY</span><i />
+              <span>ROOM CATEGORIES</span><i />
+              <span>PRICING & AVAILABILITY</span><i />
+              <span>YOUR HOTEL, WELL ORGANISED</span><i />
+            </div>
+          ))}
         </div>
       </div>
 
@@ -462,9 +373,7 @@ export default function Rooms() {
         <div className="rooms-alert rooms-alert-error">
           <AlertCircle size={18} />
           <span>{error}</span>
-          <button onClick={() => setError("")}>
-            <X size={16} />
-          </button>
+          <button onClick={() => setError("")}><X size={16} /></button>
         </div>
       )}
 
@@ -476,59 +385,46 @@ export default function Rooms() {
       )}
 
       <div className="rooms-stats-grid">
-        <div className="rooms-stat-card">
-          <div className="rooms-stat-icon blue">
-            <BedDouble size={21} />
-          </div>
-          <span>Total Rooms</span>
-          <strong>{loading ? "—" : roomStats.total}</strong>
-          <small>Registered room inventory</small>
-        </div>
-
-        <div className="rooms-stat-card">
-          <div className="rooms-stat-icon green">
-            <CheckCircle2 size={21} />
-          </div>
-          <span>Available</span>
-          <strong>{loading ? "—" : roomStats.available}</strong>
-          <small>Ready for guests</small>
-        </div>
-
-        <div className="rooms-stat-card">
-          <div className="rooms-stat-icon purple">
-            <DoorOpen size={21} />
-          </div>
-          <span>Occupied</span>
-          <strong>{loading ? "—" : roomStats.occupied}</strong>
-          <small>Currently occupied</small>
-        </div>
-
-        <div className="rooms-stat-card">
-          <div className="rooms-stat-icon gold">
-            <Settings2 size={21} />
-          </div>
-          <span>Needs Attention</span>
-          <strong>{loading ? "—" : roomStats.maintenance}</strong>
-          <small>Cleaning or maintenance</small>
-        </div>
+        {[
+          { label: "Total Rooms", value: roomStats.total, note: "Registered inventory", icon: BedDouble, color: "blue" },
+          { label: "Available", value: roomStats.available, note: "Ready for guests", icon: CheckCircle2, color: "green" },
+          { label: "Occupied", value: roomStats.occupied, note: "Currently occupied", icon: DoorOpen, color: "purple" },
+          { label: "Needs Attention", value: roomStats.maintenance, note: "Cleaning or maintenance", icon: Settings2, color: "gold" }
+        ].map((stat, index) => {
+          const Icon = stat.icon;
+          return (
+            <motion.div
+              className="rooms-stat-card"
+              key={stat.label}
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: index * 0.07 }}
+              whileHover={{ y: -4 }}
+            >
+              <div className={`rooms-stat-icon ${stat.color}`}><Icon size={20} /></div>
+              <span>{stat.label}</span>
+              <strong>{loading ? "—" : stat.value}</strong>
+              <small>{stat.note}</small>
+            </motion.div>
+          );
+        })}
       </div>
 
       <section className="rooms-category-section">
         <div className="rooms-section-heading">
           <div>
             <h3>Room Categories</h3>
-            <p>Set up room types and their default prices.</p>
+            <p>Organise your rooms by type and default nightly rate.</p>
           </div>
-
           <button
             className="rooms-secondary-button"
             onClick={() => {
               setCategoryForm(EMPTY_CATEGORY);
+              setError("");
               setShowCategoryModal(true);
             }}
           >
-            <Plus size={16} />
-            Add Category
+            <Plus size={16} /> Add Category
           </button>
         </div>
 
@@ -536,28 +432,20 @@ export default function Rooms() {
           <div className="rooms-category-empty">
             <Layers3 size={25} />
             <div>
-              <strong>No room categories yet</strong>
-              <p>Create a category before adding rooms.</p>
+              <strong>Create your first room category</strong>
+              <p>Examples include Standard, Deluxe, Executive and Presidential.</p>
             </div>
           </div>
         ) : (
           <div className="rooms-category-list">
             {categories.map(category => (
-              <div
-                className="rooms-category-chip"
-                key={category.id}
-              >
-                <div className="rooms-category-chip-icon">
-                  <Layers3 size={17} />
-                </div>
-
+              <motion.div className="rooms-category-chip" key={category.id} whileHover={{ y: -3 }}>
+                <div className="rooms-category-chip-icon"><Layers3 size={17} /></div>
                 <div>
                   <strong>{category.name}</strong>
-                  <span>
-                    {formatPrice(category.default_price)}
-                  </span>
+                  <span>{formatPrice(category.default_price)} / night</span>
                 </div>
-              </div>
+              </motion.div>
             ))}
           </div>
         )}
@@ -567,57 +455,37 @@ export default function Rooms() {
         <div className="rooms-section-heading">
           <div>
             <h3>Room Inventory</h3>
-            <p>View and manage all registered hotel rooms.</p>
+            <p>Review and update your registered rooms.</p>
           </div>
-
-          <span className="rooms-result-count">
-            {filteredRooms.length} rooms
-          </span>
+          <span className="rooms-result-count">{filteredRooms.length} rooms</span>
         </div>
 
         <div className="rooms-toolbar">
           <div className="rooms-search">
-            <Search size={18} />
+            <Search size={17} />
             <input
               type="search"
-              placeholder="Search room number or category..."
+              placeholder="Search room name, number or category..."
               value={search}
               onChange={event => setSearch(event.target.value)}
             />
           </div>
 
           <div className="rooms-filter">
-            <select
-              value={statusFilter}
-              onChange={event =>
-                setStatusFilter(event.target.value)
-              }
-            >
+            <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
               <option value="all">All statuses</option>
               {ROOM_STATUSES.map(status => (
-                <option key={status} value={status}>
-                  {STATUS_LABELS[status]}
-                </option>
+                <option key={status} value={status}>{STATUS_LABELS[status]}</option>
               ))}
             </select>
             <ChevronDown size={15} />
           </div>
 
           <div className="rooms-filter">
-            <select
-              value={categoryFilter}
-              onChange={event =>
-                setCategoryFilter(event.target.value)
-              }
-            >
+            <select value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}>
               <option value="all">All categories</option>
               {categories.map(category => (
-                <option
-                  key={category.id}
-                  value={category.id}
-                >
-                  {category.name}
-                </option>
+                <option key={category.id} value={category.id}>{category.name}</option>
               ))}
             </select>
             <ChevronDown size={15} />
@@ -631,29 +499,24 @@ export default function Rooms() {
           </div>
         ) : filteredRooms.length === 0 ? (
           <div className="rooms-empty-state">
-            <div className="rooms-empty-icon">
-              <BedDouble size={32} />
-            </div>
-
-            <h3>
-              {rooms.length === 0
-                ? "No rooms added yet"
-                : "No matching rooms found"}
-            </h3>
-
+            <div className="rooms-empty-icon"><BedDouble size={31} /></div>
+            <h3>{rooms.length === 0 ? "Your room inventory starts here" : "No matching rooms found"}</h3>
             <p>
               {rooms.length === 0
-                ? "Create your first room to start managing your hotel inventory."
+                ? "Add your first room and begin organising your hotel's inventory."
                 : "Try changing your search or filter settings."}
             </p>
-
             {rooms.length === 0 && categories.length > 0 && (
+              <button className="rooms-primary-button" onClick={openCreateRoom}>
+                <Plus size={17} /> Add Your First Room
+              </button>
+            )}
+            {rooms.length === 0 && categories.length === 0 && (
               <button
                 className="rooms-primary-button"
-                onClick={openCreateRoom}
+                onClick={() => setShowCategoryModal(true)}
               >
-                <Plus size={17} />
-                Add Your First Room
+                <Plus size={17} /> Create Room Category
               </button>
             )}
           </div>
@@ -670,75 +533,39 @@ export default function Rooms() {
                   <th>ACTIONS</th>
                 </tr>
               </thead>
-
               <tbody>
                 {filteredRooms.map(room => (
                   <tr key={room.id}>
                     <td>
                       <div className="rooms-number-cell">
-                        <div className="rooms-number-icon">
-                          <BedDouble size={18} />
-                        </div>
+                        <div className="rooms-number-icon"><BedDouble size={17} /></div>
                         <strong>{room.room_number}</strong>
                       </div>
                     </td>
-
-                    <td>
-                      {getCategoryName(room, categories)}
-                    </td>
-
+                    <td>{getCategoryName(room, categories)}</td>
                     <td>{room.floor || "—"}</td>
-
+                    <td><strong>{formatPrice(getRoomPrice(room))}</strong></td>
                     <td>
-                      <strong>
-                        {formatPrice(getRoomPrice(room))}
-                      </strong>
-                    </td>
-
-                    <td>
-                      <span
-                        className={`rooms-status status-${room.status}`}
-                      >
+                      <span className={`rooms-status status-${room.status}`}>
                         {STATUS_LABELS[room.status] || room.status}
                       </span>
                     </td>
-
                     <td>
                       <div className="rooms-actions">
                         <select
-                          aria-label={`Change status for room ${room.room_number}`}
+                          aria-label={`Change status for ${room.room_number}`}
                           value={room.status}
-                          onChange={event =>
-                            handleStatusChange(
-                              room,
-                              event.target.value
-                            )
-                          }
+                          onChange={event => handleStatusChange(room, event.target.value)}
                         >
                           {ROOM_STATUSES.map(status => (
-                            <option
-                              key={status}
-                              value={status}
-                            >
-                              {STATUS_LABELS[status]}
-                            </option>
+                            <option key={status} value={status}>{STATUS_LABELS[status]}</option>
                           ))}
                         </select>
-
-                        <button
-                          className="rooms-icon-button"
-                          title="Edit room"
-                          onClick={() => openEditRoom(room)}
-                        >
-                          <Pencil size={16} />
+                        <button className="rooms-icon-button" title="Edit room" onClick={() => openEditRoom(room)}>
+                          <Pencil size={15} />
                         </button>
-
-                        <button
-                          className="rooms-icon-button danger"
-                          title="Delete room"
-                          onClick={() => handleDeleteRoom(room)}
-                        >
-                          <Trash2 size={16} />
+                        <button className="rooms-icon-button danger" title="Delete room" onClick={() => handleDeleteRoom(room)}>
+                          <Trash2 size={15} />
                         </button>
                       </div>
                     </td>
@@ -758,9 +585,7 @@ export default function Rooms() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onMouseDown={event => {
-              if (event.target === event.currentTarget) {
-                closeRoomModal();
-              }
+              if (event.target === event.currentTarget) closeRoomModal();
             }}
           >
             <motion.div
@@ -772,38 +597,47 @@ export default function Rooms() {
               <div className="rooms-modal-heading">
                 <div>
                   <span>ROOM INVENTORY</span>
-                  <h3>
-                    {editingRoom ? "Edit Room" : "Add New Room"}
-                  </h3>
-                  <p>
-                    Enter the room information below.
-                  </p>
+                  <h3>{editingRoom ? "Edit Room Details" : "Add a New Room"}</h3>
+                  <p>Enter the information for this room.</p>
                 </div>
-
-                <button
-                  onClick={closeRoomModal}
-                  disabled={saving}
-                  aria-label="Close"
-                >
+                <button onClick={closeRoomModal} disabled={saving} aria-label="Close">
                   <X size={20} />
                 </button>
               </div>
 
-              <form
-                className="rooms-form"
-                onSubmit={handleRoomSubmit}
-              >
+              <form className="rooms-form" onSubmit={handleRoomSubmit}>
+                <div className="rooms-field-label">
+                  <span>How would you like to identify this room? *</span>
+                  <small>Choose the format that suits your hotel.</small>
+                </div>
+
+                <div className="rooms-identifier-options">
+                  <button
+                    type="button"
+                    className={identifierType === "number" ? "selected" : ""}
+                    onClick={() => setIdentifierType("number")}
+                  >
+                    <Hash size={18} />
+                    <span><strong>Room Number</strong><small>Example: 101, 202</small></span>
+                    {identifierType === "number" && <CheckCircle2 size={17} />}
+                  </button>
+                  <button
+                    type="button"
+                    className={identifierType === "name" ? "selected" : ""}
+                    onClick={() => setIdentifierType("name")}
+                  >
+                    <Type size={18} />
+                    <span><strong>Room Name</strong><small>Example: Royal Suite</small></span>
+                    {identifierType === "name" && <CheckCircle2 size={17} />}
+                  </button>
+                </div>
+
                 <label>
-                  Room Number *
+                  {identifierType === "number" ? "Room Number *" : "Room Name *"}
                   <input
                     value={roomForm.room_number}
-                    onChange={event =>
-                      setRoomForm({
-                        ...roomForm,
-                        room_number: event.target.value
-                      })
-                    }
-                    placeholder="e.g. 101"
+                    onChange={event => setRoomForm({ ...roomForm, room_number: event.target.value })}
+                    placeholder={identifierType === "number" ? "e.g. 101 or 205" : "e.g. Presidential Suite"}
                     maxLength={30}
                     required
                   />
@@ -813,21 +647,13 @@ export default function Rooms() {
                   Room Category *
                   <select
                     value={roomForm.category_id}
-                    onChange={event =>
-                      setRoomForm({
-                        ...roomForm,
-                        category_id: event.target.value
-                      })
-                    }
+                    onChange={event => setRoomForm({ ...roomForm, category_id: event.target.value })}
                     required
                   >
-                    <option value="">Select category</option>
+                    <option value="">Choose a room category</option>
                     {categories.map(category => (
-                      <option
-                        key={category.id}
-                        value={category.id}
-                      >
-                        {category.name}
+                      <option key={category.id} value={category.id}>
+                        {category.name} — {formatPrice(category.default_price)} / night
                       </option>
                     ))}
                   </select>
@@ -835,91 +661,60 @@ export default function Rooms() {
 
                 <div className="rooms-form-row">
                   <label>
-                    Floor
+                    Floor / Location
                     <input
                       value={roomForm.floor}
-                      onChange={event =>
-                        setRoomForm({
-                          ...roomForm,
-                          floor: event.target.value
-                        })
-                      }
+                      onChange={event => setRoomForm({ ...roomForm, floor: event.target.value })}
                       placeholder="e.g. Ground floor"
                     />
                   </label>
 
                   <label>
-                    Price Override (₦)
+                    Custom Price Per Night (₦)
                     <input
                       type="number"
                       min="0"
                       step="0.01"
                       value={roomForm.price_override}
-                      onChange={event =>
-                        setRoomForm({
-                          ...roomForm,
-                          price_override: event.target.value
-                        })
-                      }
+                      onChange={event => setRoomForm({ ...roomForm, price_override: event.target.value })}
                       placeholder="Use category price"
                     />
                   </label>
                 </div>
 
+                <div className="rooms-price-hint">
+                  <Building2 size={15} />
+                  Leave the custom price empty to use the selected category's default price.
+                </div>
+
                 <label>
-                  Room Status
+                  Initial Room Status
                   <select
                     value={roomForm.status}
-                    onChange={event =>
-                      setRoomForm({
-                        ...roomForm,
-                        status: event.target.value
-                      })
-                    }
+                    onChange={event => setRoomForm({ ...roomForm, status: event.target.value })}
                   >
                     {ROOM_STATUSES.map(status => (
-                      <option key={status} value={status}>
-                        {STATUS_LABELS[status]}
-                      </option>
+                      <option key={status} value={status}>{STATUS_LABELS[status]}</option>
                     ))}
                   </select>
                 </label>
 
                 <label>
-                  Notes
+                  Additional Notes
                   <textarea
                     rows="3"
                     value={roomForm.notes}
-                    onChange={event =>
-                      setRoomForm({
-                        ...roomForm,
-                        notes: event.target.value
-                      })
-                    }
-                    placeholder="Optional room information..."
+                    onChange={event => setRoomForm({ ...roomForm, notes: event.target.value })}
+                    placeholder="Optional details about the room, facilities or special instructions..."
                   />
                 </label>
 
                 <div className="rooms-modal-actions">
-                  <button
-                    type="button"
-                    className="rooms-secondary-button"
-                    onClick={closeRoomModal}
-                    disabled={saving}
-                  >
+                  <button type="button" className="rooms-secondary-button" onClick={closeRoomModal} disabled={saving}>
                     Cancel
                   </button>
-
-                  <button
-                    type="submit"
-                    className="rooms-primary-button"
-                    disabled={saving}
-                  >
-                    {saving
-                      ? "Saving..."
-                      : editingRoom
-                        ? "Save Changes"
-                        : "Create Room"}
+                  <button type="submit" className="rooms-primary-button" disabled={saving}>
+                    {saving ? "Saving..." : editingRoom ? "Save Room Changes" : "Add Room"}
                   </button>
                 </div>
               </form>
@@ -936,9 +731,7 @@ export default function Rooms() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onMouseDown={event => {
-              if (event.target === event.currentTarget && !saving) {
-                setShowCategoryModal(false);
-              }
+              if (event.target === event.currentTarget && !saving) setShowCategoryModal(false);
             }}
           >
             <motion.div
@@ -951,34 +744,19 @@ export default function Rooms() {
                 <div>
                   <span>ROOM CONFIGURATION</span>
                   <h3>Add Room Category</h3>
-                  <p>
-                    Create a room type and set its default price.
-                  </p>
+                  <p>Create a room type and set its default nightly price.</p>
                 </div>
-
-                <button
-                  onClick={() => setShowCategoryModal(false)}
-                  disabled={saving}
-                  aria-label="Close"
-                >
+                <button onClick={() => setShowCategoryModal(false)} disabled={saving} aria-label="Close">
                   <X size={20} />
                 </button>
               </div>
 
-              <form
-                className="rooms-form"
-                onSubmit={handleCategorySubmit}
-              >
+              <form className="rooms-form" onSubmit={handleCategorySubmit}>
                 <label>
                   Category Name *
                   <input
                     value={categoryForm.name}
-                    onChange={event =>
-                      setCategoryForm({
-                        ...categoryForm,
-                        name: event.target.value
-                      })
-                    }
+                    onChange={event => setCategoryForm({ ...categoryForm, name: event.target.value })}
                     placeholder="e.g. Standard, Deluxe, Executive"
                     minLength={2}
                     maxLength={100}
@@ -993,47 +771,27 @@ export default function Rooms() {
                     min="0"
                     step="0.01"
                     value={categoryForm.default_price}
-                    onChange={event =>
-                      setCategoryForm({
-                        ...categoryForm,
-                        default_price: event.target.value
-                      })
-                    }
+                    onChange={event => setCategoryForm({ ...categoryForm, default_price: event.target.value })}
                     placeholder="e.g. 25000"
                     required
                   />
                 </label>
 
                 <label>
-                  Description
+                  Category Description
                   <textarea
                     rows="3"
                     value={categoryForm.description}
-                    onChange={event =>
-                      setCategoryForm({
-                        ...categoryForm,
-                        description: event.target.value
-                      })
-                    }
-                    placeholder="Describe this room category..."
+                    onChange={event => setCategoryForm({ ...categoryForm, description: event.target.value })}
+                    placeholder="Describe what this room category includes..."
                   />
                 </label>
 
                 <div className="rooms-modal-actions">
-                  <button
-                    type="button"
-                    className="rooms-secondary-button"
-                    onClick={() => setShowCategoryModal(false)}
-                    disabled={saving}
-                  >
+                  <button type="button" className="rooms-secondary-button" onClick={() => setShowCategoryModal(false)} disabled={saving}>
                     Cancel
                   </button>
-
-                  <button
-                    type="submit"
-                    className="rooms-primary-button"
-                    disabled={saving}
-                  >
+                  <button type="submit" className="rooms-primary-button" disabled={saving}>
                     {saving ? "Saving..." : "Create Category"}
                   </button>
                 </div>
