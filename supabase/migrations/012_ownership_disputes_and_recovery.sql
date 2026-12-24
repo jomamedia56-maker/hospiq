@@ -338,7 +338,7 @@ begin
   end if;
 
   if v_case.submitted_by <> v_actor then
-    raise exception 'You cannot withdraw another user's case.';
+    raise exception 'You cannot withdraw another user''s case.';
   end if;
 
   if v_case.status not in (
