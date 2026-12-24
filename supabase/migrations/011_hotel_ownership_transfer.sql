@@ -5,13 +5,10 @@
 -- Developed by JOMA'S MEDIA
 -- =====================================================
 
-
--- =====================================================
 -- 1. OWNERSHIP TRANSFER REQUESTS
--- =====================================================
 
 create table public.hotel_ownership_transfer_requests (
-  id uuid primary key default public.gen_random_uuid(),
+  id uuid primary key default gen_random_uuid(),
 
   hotel_id uuid not null
     references public.hotels(id) on delete restrict,
@@ -62,10 +59,7 @@ create table public.hotel_ownership_transfer_requests (
     )
 );
 
-
--- =====================================================
 -- 2. INDEXES
--- =====================================================
 
 create unique index one_pending_ownership_transfer_per_hotel
 on public.hotel_ownership_transfer_requests(hotel_id)
@@ -84,20 +78,14 @@ create index ownership_transfer_expiry_idx
 on public.hotel_ownership_transfer_requests(expires_at)
 where status = 'pending';
 
-
--- =====================================================
 -- 3. UPDATED AT TRIGGER
--- =====================================================
 
 create trigger set_ownership_transfer_updated_at
 before update on public.hotel_ownership_transfer_requests
 for each row
 execute function public.set_updated_at();
 
-
--- =====================================================
 -- 4. ROW LEVEL SECURITY
--- =====================================================
 
 alter table public.hotel_ownership_transfer_requests
 enable row level security;
@@ -111,10 +99,7 @@ using (
   or auth.uid() = proposed_owner_id
 );
 
-
--- =====================================================
 -- 5. RESTRICT DIRECT WRITES
--- =====================================================
 
 revoke all on public.hotel_ownership_transfer_requests
 from anon, authenticated;
@@ -122,10 +107,7 @@ from anon, authenticated;
 grant select on public.hotel_ownership_transfer_requests
 to authenticated;
 
-
--- =====================================================
 -- 6. INITIATE OWNERSHIP TRANSFER
--- =====================================================
 
 create or replace function public.request_hotel_ownership_transfer(
   p_hotel_id uuid,
@@ -160,7 +142,6 @@ begin
     raise exception 'Provide a reason between 10 and 1000 characters.';
   end if;
 
-  -- Lock hotel first to maintain consistent lock ordering.
   perform 1
   from public.hotels
   where id = p_hotel_id
@@ -170,7 +151,6 @@ begin
     raise exception 'Hotel workspace not found.';
   end if;
 
-  -- Confirm current active owner.
   select id
   into v_membership_id
   from public.hotel_memberships
@@ -184,7 +164,6 @@ begin
     raise exception 'Only the active hotel owner can request a transfer.';
   end if;
 
-  -- Proposed owner must already be an active staff member.
   select id
   into v_membership_id
   from public.hotel_memberships
@@ -198,14 +177,12 @@ begin
     raise exception 'The proposed owner must first be an active hotel staff member.';
   end if;
 
-  -- Expire previous pending requests whose deadlines have passed.
   update public.hotel_ownership_transfer_requests
   set status = 'expired'
   where hotel_id = p_hotel_id
     and status = 'pending'
     and expires_at <= now();
 
-  -- Create new request.
   insert into public.hotel_ownership_transfer_requests (
     hotel_id,
     current_owner_id,
@@ -220,7 +197,6 @@ begin
   )
   returning id into v_request_id;
 
-  -- Audit the request.
   insert into public.audit_logs (
     hotel_id,
     actor_id,
@@ -249,10 +225,7 @@ begin
 end;
 $$;
 
-
--- =====================================================
 -- 7. ACCEPT OWNERSHIP TRANSFER
--- =====================================================
 
 create or replace function public.accept_hotel_ownership_transfer(
   p_request_id uuid
@@ -279,7 +252,6 @@ begin
     raise exception 'A valid transfer request is required.';
   end if;
 
-  -- Read hotel ID first without locking the request.
   select hotel_id
   into v_hotel_id
   from public.hotel_ownership_transfer_requests
@@ -289,7 +261,6 @@ begin
     raise exception 'Ownership transfer request not found.';
   end if;
 
-  -- Lock hotel first to maintain consistent lock ordering.
   perform 1
   from public.hotels
   where id = v_hotel_id
@@ -299,7 +270,6 @@ begin
     raise exception 'Hotel workspace not found.';
   end if;
 
-  -- Lock and re-read the transfer request.
   select *
   into v_request
   from public.hotel_ownership_transfer_requests
@@ -319,8 +289,6 @@ begin
     raise exception 'This transfer request is no longer pending.';
   end if;
 
-  -- Expire without raising an exception afterwards.
-  -- An exception would roll back the expiry update.
   if v_request.expires_at <= now() then
     update public.hotel_ownership_transfer_requests
     set status = 'expired'
@@ -330,7 +298,6 @@ begin
     return;
   end if;
 
-  -- Confirm original owner still holds active ownership.
   select id
   into v_old_membership_id
   from public.hotel_memberships
@@ -344,7 +311,6 @@ begin
     raise exception 'The original owner is no longer authorized to transfer this hotel.';
   end if;
 
-  -- Confirm proposed owner remains an active staff member.
   select id
   into v_new_membership_id
   from public.hotel_memberships
@@ -358,8 +324,6 @@ begin
     raise exception 'You must remain an active hotel staff member to accept ownership.';
   end if;
 
-  -- Demote previous owner first.
-  -- This satisfies the one-active-owner unique index.
   update public.hotel_memberships
   set role = 'manager'
   where id = v_old_membership_id
@@ -369,7 +333,6 @@ begin
     raise exception 'Could not update the previous owner membership.';
   end if;
 
-  -- Promote proposed owner.
   update public.hotel_memberships
   set role = 'owner'
   where id = v_new_membership_id
@@ -379,7 +342,6 @@ begin
     raise exception 'Could not promote the proposed owner.';
   end if;
 
-  -- Mark request accepted.
   update public.hotel_ownership_transfer_requests
   set
     status = 'accepted',
@@ -387,7 +349,6 @@ begin
   where id = p_request_id
     and hotel_id = v_hotel_id;
 
-  -- Record transfer in audit log.
   insert into public.audit_logs (
     hotel_id,
     actor_id,
@@ -412,10 +373,7 @@ begin
 end;
 $$;
 
-
--- =====================================================
 -- 8. REJECT OWNERSHIP TRANSFER
--- =====================================================
 
 create or replace function public.reject_hotel_ownership_transfer(
   p_request_id uuid
@@ -486,10 +444,7 @@ begin
 end;
 $$;
 
-
--- =====================================================
 -- 9. CANCEL OWNERSHIP TRANSFER
--- =====================================================
 
 create or replace function public.cancel_hotel_ownership_transfer(
   p_request_id uuid
@@ -560,10 +515,7 @@ begin
 end;
 $$;
 
-
--- =====================================================
 -- 10. FUNCTION PERMISSIONS
--- =====================================================
 
 revoke all on function public.request_hotel_ownership_transfer(uuid, uuid, text)
 from public, anon;
@@ -577,7 +529,6 @@ from public, anon;
 revoke all on function public.cancel_hotel_ownership_transfer(uuid)
 from public, anon;
 
-
 grant execute on function public.request_hotel_ownership_transfer(uuid, uuid, text)
 to authenticated;
 
@@ -589,7 +540,6 @@ to authenticated;
 
 grant execute on function public.cancel_hotel_ownership_transfer(uuid)
 to authenticated;
-
 
 -- =====================================================
 -- END OF MIGRATION 011
