@@ -16,10 +16,8 @@ import {
   AlertCircle
 } from "lucide-react";
 
-const API_URL = (
-  import.meta.env.VITE_API_URL ||
-  window.location.origin
-).replace(/\/+$/, "");
+// Always use the current HOSPIQ domain.
+const API_URL = window.location.origin;
 
 export default function Register() {
   const [form, setForm] = useState({
@@ -84,17 +82,16 @@ export default function Register() {
         ...registrationData
       } = form;
 
-      const response = await fetch(
-        `${API_URL}/api/register`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json"
-          },
-          body: JSON.stringify(registrationData)
-        }
-      );
+      const endpoint = `${API_URL}/api/register`;
+
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        },
+        body: JSON.stringify(registrationData)
+      });
 
       const contentType =
         response.headers.get("content-type") || "";
@@ -105,9 +102,7 @@ export default function Register() {
 
       if (!response.ok) {
         throw new Error(
-          data.error ||
-          data.message ||
-          "Registration failed."
+          `${data.error || data.message || "Registration failed."} (HTTP ${response.status})`
         );
       }
 
