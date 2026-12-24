@@ -1003,34 +1003,53 @@ export default {
 
         if (!user) {
           return json({
-            error: "Authentication required. Please sign in with a verified email address."
+            error: "Authentication required. Please sign in with a verified email address.",
+            diagnostic: "AUTHENTICATION_FAILED"
           }, 401, cors);
         }
 
-        const workspaces = await getUserWorkspaces(user, env);
+        try {
+          const workspaces = await getUserWorkspaces(user, env);
 
-        return json({
-          success: true,
-          user: {
-            id: user.id,
-            email: user.email
-          },
-          workspace_count: workspaces.length,
-          workspaces,
-          hotel: workspaces.length === 1
-            ? workspaces[0].hotel
-            : null,
-          membership: workspaces.length === 1
-            ? {
-                id: workspaces[0].membership_id,
-                role: workspaces[0].role,
-                status: workspaces[0].membership_status
-              }
-            : null,
-          license: workspaces.length === 1
-            ? workspaces[0].license
-            : null
-        }, 200, cors);
+          return json({
+            success: true,
+            user: {
+              id: user.id,
+              email: user.email
+            },
+            workspace_count: workspaces.length,
+            workspaces,
+            hotel: workspaces.length === 1
+              ? workspaces[0].hotel
+              : null,
+            membership: workspaces.length === 1
+              ? {
+                  id: workspaces[0].membership_id,
+                  role: workspaces[0].role,
+                  status: workspaces[0].membership_status
+                }
+              : null,
+            license: workspaces.length === 1
+              ? workspaces[0].license
+              : null
+          }, 200, cors);
+
+        } catch (error) {
+          console.error("Workspace diagnostic:", {
+            name: error?.name || "Error",
+            status: error?.status || null,
+            code: error?.code || null
+          });
+
+          return json({
+            error: "Unable to load hotel workspace.",
+            diagnostic: {
+              name: error?.name || "Error",
+              status: error?.status || null,
+              code: error?.code || null
+            }
+          }, 500, cors);
+        }
       }
 
       // LICENCE PAYMENT CONFIGURATION
@@ -1111,10 +1130,7 @@ export default {
         }, 404, cors);
       }
 
-      // =================================================
       // REACT FRONTEND / SPA FALLBACK
-      // =================================================
-
       if (method === "GET" || method === "HEAD") {
         if (!env.ASSETS) {
           return json({
@@ -1122,17 +1138,12 @@ export default {
           }, 503, cors);
         }
 
-        // First, try to serve the requested file normally.
         const assetResponse = await env.ASSETS.fetch(request);
 
-        // Existing files such as JS, CSS, images and fonts
-        // are returned without modification.
         if (assetResponse.status !== 404) {
           return assetResponse;
         }
 
-        // Only browser HTML navigation should fall back
-        // to the React application's index.html.
         const accept = request.headers.get("Accept") || "";
 
         if (accept.includes("text/html")) {
@@ -1158,7 +1169,9 @@ export default {
     } catch (error) {
       console.error("HOSPIQ API error:", {
         name: error?.name || "Error",
-        message: error?.message || "Unknown error"
+        message: error?.message || "Unknown error",
+        status: error?.status || null,
+        code: error?.code || null
       });
 
       return json({
