@@ -1,8 +1,10 @@
 
 import { supabase } from "./supabase";
 
+// Use the configured API URL or the current HOSPIQ website domain.
 const API_URL = (
-  import.meta.env.VITE_API_URL || ""
+  import.meta.env.VITE_API_URL ||
+  window.location.origin
 ).replace(/\/+$/, "");
 
 const REQUEST_TIMEOUT = 30000;
@@ -93,12 +95,6 @@ export async function apiRequest(
     timeout = REQUEST_TIMEOUT
   } = {}
 ) {
-  if (!API_URL) {
-    throw new ApiError(
-      "HOSPIQ API URL has not been configured."
-    );
-  }
-
   if (
     typeof endpoint !== "string" ||
     !endpoint.startsWith("/") ||
@@ -123,6 +119,7 @@ export async function apiRequest(
       {
         method,
         headers: {
+          Accept: "application/json",
           ...headers,
           Authorization: `Bearer ${token}`,
           ...(body !== undefined
@@ -171,12 +168,6 @@ export async function getMyWorkspace() {
 }
 
 export async function checkApiHealth() {
-  if (!API_URL) {
-    throw new ApiError(
-      "HOSPIQ API URL has not been configured."
-    );
-  }
-
   try {
     const response = await fetch(
       `${API_URL}/api/health`,
