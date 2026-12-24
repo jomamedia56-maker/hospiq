@@ -16,7 +16,10 @@ import {
   AlertCircle
 } from "lucide-react";
 
-const API_URL = import.meta.env.VITE_API_URL;
+const API_URL = (
+  import.meta.env.VITE_API_URL ||
+  window.location.origin
+).replace(/\/+$/, "");
 
 export default function Register() {
   const [form, setForm] = useState({
@@ -73,14 +76,6 @@ export default function Register() {
       return;
     }
 
-    if (!API_URL) {
-      setResult({
-        type: "error",
-        message: "HOSPIQ registration service is not configured yet."
-      });
-      return;
-    }
-
     setLoading(true);
 
     try {
@@ -90,20 +85,30 @@ export default function Register() {
       } = form;
 
       const response = await fetch(
-        `${API_URL.replace(/\/$/, "")}/api/register`,
+        `${API_URL}/api/register`,
         {
           method: "POST",
           headers: {
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
+            Accept: "application/json"
           },
           body: JSON.stringify(registrationData)
         }
       );
 
-      const data = await response.json();
+      const contentType =
+        response.headers.get("content-type") || "";
+
+      const data = contentType.includes("application/json")
+        ? await response.json()
+        : { error: await response.text() };
 
       if (!response.ok) {
-        throw new Error(data.error || "Registration failed.");
+        throw new Error(
+          data.error ||
+          data.message ||
+          "Registration failed."
+        );
       }
 
       setResult({
@@ -115,7 +120,8 @@ export default function Register() {
     } catch (error) {
       setResult({
         type: "error",
-        message: error.message || "Something went wrong. Please try again."
+        message: error.message ||
+          "Something went wrong. Please try again."
       });
     } finally {
       setLoading(false);
@@ -241,7 +247,9 @@ export default function Register() {
                         value={form[field.name]}
                         onChange={updateField}
                         required
-                        maxLength={field.name === "address" ? 200 : 150}
+                        maxLength={
+                          field.name === "address" ? 200 : 150
+                        }
                       />
                     </div>
                   </label>
@@ -306,7 +314,10 @@ export default function Register() {
             >
               {loading ? (
                 <>
-                  <LoaderCircle className="register-spinner" size={19} />
+                  <LoaderCircle
+                    className="register-spinner"
+                    size={19}
+                  />
                   Creating account...
                 </>
               ) : (
@@ -325,7 +336,9 @@ export default function Register() {
 
         <div className="register-trial">
           <strong>7 DAYS FREE</strong>
-          <span>Then a one-time ₦100,000 hotel workspace licence.</span>
+          <span>
+            Then a one-time ₦100,000 hotel workspace licence.
+          </span>
         </div>
 
         <footer>
