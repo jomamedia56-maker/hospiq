@@ -1,4 +1,3 @@
-
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), {
     status,
@@ -35,7 +34,6 @@ function getCorsHeaders(request, env) {
     .map(value => value.trim())
     .filter(Boolean);
 
-  // Browser requests must come from an explicitly allowed origin.
   if (origin && !allowedOrigins.includes(origin)) {
     return null;
   }
@@ -106,7 +104,6 @@ async function authenticate(request, env) {
 
   const user = await response.json();
 
-  // HOSPIQ accounts must use verified email addresses.
   if (!user?.id || !user?.email || !user?.email_confirmed_at) {
     return null;
   }
@@ -139,7 +136,7 @@ async function supabaseAdminRequest(env, path, options = {}) {
     try {
       details = JSON.parse(responseText);
     } catch {
-      // Do not expose raw database responses to users.
+      // Do not expose raw database responses.
     }
 
     console.error("Supabase request failed:", {
@@ -515,8 +512,8 @@ async function submitLicensePayment(request, env, cors) {
 
   const existingQuery = new URLSearchParams({
     hotel_id: `eq.${hotelId}`,
-    payment_status: "eq.pending",
-    select: "id,payment_reference,bank_transfer_reference"
+    status: "eq.pending",
+    select: "id,payment_reference,transfer_reference"
   });
 
   const existing = await supabaseAdminRequest(
@@ -542,13 +539,13 @@ async function submitLicensePayment(request, env, cors) {
         prefer: "return=representation",
         body: {
           hotel_id: hotelId,
-          bank_transfer_reference: bankReference,
+          transfer_reference: bankReference,
           sender_name: senderName,
           submitted_by: auth.user.id,
           amount_ngn: LICENSE_FEE,
           currency: "NGN",
-          payment_gateway: "manual_bank_transfer",
-          payment_status: "pending"
+          gateway: "manual_bank_transfer",
+          status: "pending"
         }
       }
     );
@@ -578,7 +575,7 @@ async function submitLicensePayment(request, env, cors) {
     "",
     `Hotel: ${hotel.hotel_name}`,
     `Payment reference: ${payment.payment_reference}`,
-    `Bank transfer reference: ${payment.bank_transfer_reference}`,
+    `Bank transfer reference: ${payment.transfer_reference}`,
     "Amount: NGN 100,000",
     "",
     "Please verify my payment and activate my HOSPIQ licence."
@@ -593,10 +590,10 @@ async function submitLicensePayment(request, env, cors) {
     payment: {
       id: payment.id,
       payment_reference: payment.payment_reference,
-      bank_transfer_reference: payment.bank_transfer_reference,
+      transfer_reference: payment.transfer_reference,
       amount_ngn: payment.amount_ngn,
       currency: payment.currency,
-      payment_status: payment.payment_status
+      status: payment.status
     },
     whatsapp_url: whatsappUrl,
     payment_account: {
@@ -648,7 +645,7 @@ async function getLicensePaymentStatus(request, env, cors) {
 
   const paymentQuery = new URLSearchParams({
     hotel_id: `eq.${hotelId}`,
-    select: "id,hotel_id,payment_reference,bank_transfer_reference,sender_name,amount_ngn,currency,payment_status,created_at,verified_at",
+    select: "id,hotel_id,payment_reference,transfer_reference,sender_name,amount_ngn,currency,status,created_at,verified_at",
     order: "created_at.desc",
     limit: "1"
   });
@@ -671,7 +668,7 @@ async function getLicensePaymentStatus(request, env, cors) {
 
   let whatsappUrl = null;
 
-  if (payment.payment_status === "pending") {
+  if (payment.status === "pending") {
     const hotelQuery = new URLSearchParams({
       id: `eq.${hotelId}`,
       select: "hotel_name"
@@ -689,7 +686,7 @@ async function getLicensePaymentStatus(request, env, cors) {
       "",
       `Hotel: ${hotelName}`,
       `Payment reference: ${payment.payment_reference}`,
-      `Bank transfer reference: ${payment.bank_transfer_reference}`,
+      `Bank transfer reference: ${payment.transfer_reference}`,
       "Amount: NGN 100,000",
       "",
       "Please verify my payment and activate my HOSPIQ licence."
@@ -704,9 +701,9 @@ async function getLicensePaymentStatus(request, env, cors) {
     payment,
     whatsapp_url: whatsappUrl,
     customer_message:
-      payment.payment_status === "rejected"
+      payment.status === "rejected"
         ? "Your payment submission was not approved. Please contact JOMA'S MEDIA before submitting another payment."
-        : payment.payment_status === "successful"
+        : payment.status === "successful"
           ? "Your payment has been verified."
           : "Your payment is awaiting verification."
   }, 200, cors);
@@ -721,8 +718,8 @@ async function listPendingPayments(request, env, cors) {
   if (auth.error) return auth.error;
 
   const query = new URLSearchParams({
-    payment_status: "eq.pending",
-    select: "id,hotel_id,payment_reference,bank_transfer_reference,sender_name,submitted_by,amount_ngn,currency,payment_status,created_at",
+    status: "eq.pending",
+    select: "id,hotel_id,payment_reference,transfer_reference,sender_name,submitted_by,amount_ngn,currency,status,created_at",
     order: "created_at.asc",
     limit: "200"
   });
@@ -798,8 +795,8 @@ async function verifyLicensePayment(request, env, cors) {
 
   const query = new URLSearchParams({
     id: `eq.${paymentId}`,
-    payment_status: "eq.pending",
-    select: "id,hotel_id,payment_reference,bank_transfer_reference,amount_ngn,currency,payment_gateway"
+    status: "eq.pending",
+    select: "id,hotel_id,payment_reference,transfer_reference,amount_ngn,currency,gateway"
   });
 
   const pending = await supabaseAdminRequest(
@@ -815,11 +812,10 @@ async function verifyLicensePayment(request, env, cors) {
     }, 404, cors);
   }
 
-  // Validate the database record before allowing activation.
   if (
     payment.amount_ngn !== LICENSE_FEE ||
     payment.currency !== "NGN" ||
-    payment.payment_gateway !== "manual_bank_transfer"
+    payment.gateway !== "manual_bank_transfer"
   ) {
     return json({
       error: "This payment record does not meet HOSPIQ licence payment requirements. Do not activate it."
@@ -828,12 +824,12 @@ async function verifyLicensePayment(request, env, cors) {
 
   const updated = await supabaseAdminRequest(
     env,
-    `hotel_license_payments?id=eq.${paymentId}&payment_status=eq.pending`,
+    `hotel_license_payments?id=eq.${paymentId}&status=eq.pending`,
     {
       method: "PATCH",
       prefer: "return=representation",
       body: {
-        payment_status: "successful",
+        status: "successful",
         verified_by: auth.user.id,
         verified_at: new Date().toISOString(),
         verification_notes:
@@ -849,14 +845,13 @@ async function verifyLicensePayment(request, env, cors) {
     }, 409, cors);
   }
 
-  // Migration 007 automatically activates the hotel through its database trigger.
   return json({
     success: true,
     message: "Payment verified. The hotel licence has been activated.",
     payment: {
       id: updated[0].id,
       payment_reference: updated[0].payment_reference,
-      payment_status: updated[0].payment_status,
+      status: updated[0].status,
       verified_at: updated[0].verified_at
     }
   }, 200, cors);
@@ -891,12 +886,12 @@ async function rejectLicensePayment(request, env, cors) {
 
   const updated = await supabaseAdminRequest(
     env,
-    `hotel_license_payments?id=eq.${paymentId}&payment_status=eq.pending`,
+    `hotel_license_payments?id=eq.${paymentId}&status=eq.pending`,
     {
       method: "PATCH",
       prefer: "return=representation",
       body: {
-        payment_status: "rejected",
+        status: "rejected",
         verified_by: auth.user.id,
         verified_at: new Date().toISOString(),
         verification_notes: reason
@@ -916,7 +911,7 @@ async function rejectLicensePayment(request, env, cors) {
     payment: {
       id: updated[0].id,
       payment_reference: updated[0].payment_reference,
-      payment_status: updated[0].payment_status,
+      status: updated[0].status,
       verified_at: updated[0].verified_at
     }
   }, 200, cors);
