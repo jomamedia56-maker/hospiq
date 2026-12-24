@@ -45,10 +45,14 @@ export default function Login() {
           password
         });
 
-      if (error) throw error;
+      if (error) {
+        throw error;
+      }
 
-      if (!data.session) {
-        throw new Error("Unable to establish your session.");
+      if (!data.session || !data.user) {
+        throw new Error(
+          "Unable to establish your session. Please try again."
+        );
       }
 
       setMessage({
@@ -61,7 +65,8 @@ export default function Login() {
     } catch (error) {
       setMessage({
         type: "error",
-        text: error.message || "Unable to sign in. Please try again."
+        text: error.message ||
+          "Unable to sign in. Please try again."
       });
     } finally {
       setLoading(false);
@@ -139,7 +144,9 @@ export default function Login() {
                 type="button"
                 className="login-password-toggle"
                 onClick={() => setShowPassword(!showPassword)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-label={
+                  showPassword ? "Hide password" : "Show password"
+                }
               >
                 {showPassword
                   ? <EyeOff size={18} />
@@ -155,7 +162,10 @@ export default function Login() {
           >
             {loading ? (
               <>
-                <LoaderCircle className="login-spinner" size={19} />
+                <LoaderCircle
+                  className="login-spinner"
+                  size={19}
+                />
                 Signing in...
               </>
             ) : (
@@ -168,7 +178,8 @@ export default function Login() {
         </form>
 
         <p className="login-register">
-          New to HOSPIQ? <Link to="/register">Register your hotel</Link>
+          New to HOSPIQ?{" "}
+          <Link to="/register">Register your hotel</Link>
         </p>
 
         <footer>
