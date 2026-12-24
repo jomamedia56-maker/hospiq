@@ -15,6 +15,8 @@ import {
 import { supabase } from "../lib/supabase";
 import "./Login.css";
 
+const API_URL = window.location.origin;
+
 export default function Login() {
   const navigate = useNavigate();
 
@@ -45,13 +47,28 @@ export default function Login() {
           password
         });
 
-      if (error) {
-        throw error;
-      }
+      if (error) throw error;
 
       if (!data.session || !data.user) {
         throw new Error(
           "Unable to establish your session. Please try again."
+        );
+      }
+
+      const response = await fetch(`${API_URL}/api/me`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${data.session.access_token}`,
+          Accept: "application/json"
+        }
+      });
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          result.error ||
+          "Your account was authenticated, but HOSPIQ could not load your workspace."
         );
       }
 
