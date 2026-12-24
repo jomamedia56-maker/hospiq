@@ -38,6 +38,14 @@ export default function Login() {
       return;
     }
 
+    if (!email.trim() || !password) {
+      setMessage({
+        type: "error",
+        text: "Please enter your email and password."
+      });
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -66,9 +74,20 @@ export default function Login() {
       const result = await response.json().catch(() => ({}));
 
       if (!response.ok) {
+        const diagnostic = result.diagnostic
+          ? ` | Diagnostic: ${JSON.stringify(result.diagnostic)}`
+          : "";
+
         throw new Error(
-          result.error ||
-          "Your account was authenticated, but HOSPIQ could not load your workspace."
+          (result.error ||
+            "Your account was authenticated, but HOSPIQ could not load your workspace.") +
+          diagnostic
+        );
+      }
+
+      if (!result.workspaces || result.workspaces.length === 0) {
+        throw new Error(
+          "Your account is verified, but no hotel workspace is linked to it. Please contact HOSPIQ support."
         );
       }
 
@@ -92,119 +111,119 @@ export default function Login() {
 
   return (
     <main className="login-page">
-      <motion.section
+      <motion.div
         className="login-card"
-        initial={{ opacity: 0, y: 35, scale: 0.97 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.65 }}
+        initial={{ opacity: 0, y: 25 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5 }}
       >
-        <div className="login-brand">
-          <div className="login-logo">H</div>
-          <span>HOSPIQ</span>
+        <div className="login-header">
+          <h1>HOSPIQ</h1>
+          <p>Hotel Operations, Simplified.</p>
+          <h2>Welcome Back</h2>
+          <p>Sign in to access your hotel workspace.</p>
         </div>
 
-        <p className="login-eyebrow">WELCOME BACK</p>
-
-        <h1>Sign in to your workspace.</h1>
-
-        <p className="login-description">
-          Manage your hotel operations from one secure place.
-        </p>
-
         {message && (
-          <motion.div
+          <div
             className={`login-message ${message.type}`}
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
+            role="alert"
+            style={{
+              overflowWrap: "anywhere",
+              whiteSpace: "pre-wrap"
+            }}
           >
-            {message.type === "success"
-              ? <CheckCircle2 size={19} />
-              : <AlertCircle size={19} />}
+            {message.type === "success" ? (
+              <CheckCircle2 size={18} />
+            ) : (
+              <AlertCircle size={18} />
+            )}
             <span>{message.text}</span>
-          </motion.div>
+          </div>
         )}
 
         <form onSubmit={handleLogin}>
-          <label className="login-field">
-            <span>Email Address</span>
-
-            <div className="login-input-wrap">
-              <Mail size={19} />
-
+          <div className="form-group">
+            <label htmlFor="email">Email Address</label>
+            <div className="input-wrapper">
+              <Mail size={18} />
               <input
+                id="email"
                 type="email"
-                placeholder="you@example.com"
+                placeholder="Enter your email address"
                 value={email}
-                onChange={event => setEmail(event.target.value)}
+                onChange={(event) => setEmail(event.target.value)}
                 autoComplete="email"
                 required
+                disabled={loading}
               />
             </div>
-          </label>
+          </div>
 
-          <label className="login-field">
-            <span>Password</span>
-
-            <div className="login-input-wrap">
-              <Lock size={19} />
-
+          <div className="form-group">
+            <label htmlFor="password">Password</label>
+            <div className="input-wrapper">
+              <Lock size={18} />
               <input
+                id="password"
                 type={showPassword ? "text" : "password"}
                 placeholder="Enter your password"
                 value={password}
-                onChange={event => setPassword(event.target.value)}
+                onChange={(event) => setPassword(event.target.value)}
                 autoComplete="current-password"
                 required
+                disabled={loading}
               />
-
               <button
                 type="button"
-                className="login-password-toggle"
+                className="password-toggle"
                 onClick={() => setShowPassword(!showPassword)}
-                aria-label={
-                  showPassword ? "Hide password" : "Show password"
-                }
+                aria-label={showPassword ? "Hide password" : "Show password"}
               >
-                {showPassword
-                  ? <EyeOff size={18} />
-                  : <Eye size={18} />}
+                {showPassword ? (
+                  <EyeOff size={18} />
+                ) : (
+                  <Eye size={18} />
+                )}
               </button>
             </div>
-          </label>
+          </div>
 
           <button
-            className="login-submit"
             type="submit"
+            className="login-submit"
             disabled={loading}
           >
             {loading ? (
               <>
-                <LoaderCircle
-                  className="login-spinner"
-                  size={19}
-                />
+                <LoaderCircle size={18} className="spin" />
                 Signing in...
               </>
             ) : (
               <>
                 Sign In
-                <ArrowRight size={19} />
+                <ArrowRight size={18} />
               </>
             )}
           </button>
         </form>
 
-        <p className="login-register">
-          New to HOSPIQ?{" "}
-          <Link to="/register">Register your hotel</Link>
-        </p>
+        <div className="login-footer">
+          <p>
+            Don't have a hotel account?{" "}
+            <Link to="/register">Register your hotel</Link>
+          </p>
 
-        <footer>
-          Developed by <strong>JOMA'S MEDIA</strong>
-          <br />
-          Powered by <strong>JOMA'S MEDIA</strong>
-        </footer>
-      </motion.section>
+          <p>
+            <Link to="/forgot-password">Forgot password?</Link>
+          </p>
+        </div>
+
+        <div className="login-branding">
+          <p>Powered by JOMA’S MEDIA</p>
+          <small>Developed by JOMA’S MEDIA</small>
+        </div>
+      </motion.div>
     </main>
   );
 }
