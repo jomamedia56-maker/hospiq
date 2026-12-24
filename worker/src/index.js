@@ -1,3 +1,4 @@
+
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), {
     status,
@@ -939,12 +940,12 @@ export default {
     }
 
     const url = new URL(request.url);
+    const pathname = url.pathname.replace(/\/+$/, "") || "/";
+    const method = request.method.toUpperCase();
 
     try {
-      if (
-        url.pathname === "/api/health" &&
-        request.method === "GET"
-      ) {
+      // HEALTH CHECK
+      if (pathname === "/api/health" && method === "GET") {
         const required = missingEnvironment(env, [
           "SUPABASE_URL",
           "SUPABASE_ANON_KEY",
@@ -960,10 +961,16 @@ export default {
         }, required.length === 0 ? 200 : 503, cors);
       }
 
-      if (
-        url.pathname === "/api/register" &&
-        request.method === "POST"
-      ) {
+      // REGISTRATION
+      if (pathname === "/api/register") {
+        if (method !== "POST") {
+          return json({
+            error: "Registration endpoint requires POST.",
+            received_path: pathname,
+            received_method: method
+          }, 405, cors);
+        }
+
         const missing = missingEnvironment(env, [
           "SUPABASE_URL",
           "SUPABASE_ANON_KEY"
@@ -978,10 +985,8 @@ export default {
         return await registerHotel(request, env, cors);
       }
 
-      if (
-        url.pathname === "/api/me" &&
-        request.method === "GET"
-      ) {
+      // USER WORKSPACE
+      if (pathname === "/api/me" && method === "GET") {
         const missing = missingEnvironment(env, [
           "SUPABASE_URL",
           "SUPABASE_ANON_KEY",
@@ -1028,9 +1033,10 @@ export default {
         }, 200, cors);
       }
 
+      // LICENCE PAYMENT CONFIGURATION
       const isPaymentRoute =
-        url.pathname.startsWith("/api/license-payment/") ||
-        url.pathname.startsWith("/api/admin/license-payments");
+        pathname.startsWith("/api/license-payment/") ||
+        pathname.startsWith("/api/admin/license-payments");
 
       if (isPaymentRoute) {
         const missing = missingEnvironment(env, [
@@ -1046,8 +1052,9 @@ export default {
         }
       }
 
+      // SUPER ADMIN CONFIGURATION
       if (
-        url.pathname.startsWith("/api/admin/license-payments") &&
+        pathname.startsWith("/api/admin/license-payments") &&
         !isSuperAdminConfigured(env)
       ) {
         return json({
@@ -1055,43 +1062,59 @@ export default {
         }, 503, cors);
       }
 
+      // SUBMIT LICENCE PAYMENT
       if (
-        url.pathname === "/api/license-payment/submit" &&
-        request.method === "POST"
+        pathname === "/api/license-payment/submit" &&
+        method === "POST"
       ) {
         return await submitLicensePayment(request, env, cors);
       }
 
+      // LICENCE PAYMENT STATUS
       if (
-        url.pathname === "/api/license-payment/status" &&
-        request.method === "GET"
+        pathname === "/api/license-payment/status" &&
+        method === "GET"
       ) {
         return await getLicensePaymentStatus(request, env, cors);
       }
 
+      // SUPER ADMIN: LIST PAYMENTS
       if (
-        url.pathname === "/api/admin/license-payments" &&
-        request.method === "GET"
+        pathname === "/api/admin/license-payments" &&
+        method === "GET"
       ) {
         return await listPendingPayments(request, env, cors);
       }
 
+      // SUPER ADMIN: VERIFY PAYMENT
       if (
-        url.pathname === "/api/admin/license-payments/verify" &&
-        request.method === "POST"
+        pathname === "/api/admin/license-payments/verify" &&
+        method === "POST"
       ) {
         return await verifyLicensePayment(request, env, cors);
       }
 
+      // SUPER ADMIN: REJECT PAYMENT
       if (
-        url.pathname === "/api/admin/license-payments/reject" &&
-        request.method === "POST"
+        pathname === "/api/admin/license-payments/reject" &&
+        method === "POST"
       ) {
         return await rejectLicensePayment(request, env, cors);
       }
 
+      // UNKNOWN API ENDPOINT
+      if (pathname.startsWith("/api/")) {
+        return json({
+          error: "API endpoint not found.",
+          received_path: pathname,
+          received_method: method
+        }, 404, cors);
+      }
+
       return json({
-        error: "API endpoint not found."
+        error: "Not found.",
+        received_path: pathname,
+        received_method: method
       }, 404, cors);
 
     } catch (error) {
