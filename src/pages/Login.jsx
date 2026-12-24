@@ -10,7 +10,10 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
-  CheckCircle2
+  CheckCircle2,
+  Hotel,
+  ShieldCheck,
+  Sparkles
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import "./Login.css";
@@ -97,12 +100,10 @@ export default function Login() {
       });
 
       navigate("/dashboard", { replace: true });
-
     } catch (error) {
       setMessage({
         type: "error",
-        text: error.message ||
-          "Unable to sign in. Please try again."
+        text: error.message || "Unable to sign in. Please try again."
       });
     } finally {
       setLoading(false);
@@ -111,118 +112,181 @@ export default function Login() {
 
   return (
     <main className="login-page">
+      <div className="login-background-glow login-glow-one" />
+      <div className="login-background-glow login-glow-two" />
+
       <motion.div
-        className="login-card"
-        initial={{ opacity: 0, y: 25 }}
+        className="login-layout"
+        initial={{ opacity: 0, y: 24 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
+        transition={{ duration: 0.65, ease: "easeOut" }}
       >
-        <div className="login-header">
-          <h1>HOSPIQ</h1>
-          <p>Hotel Operations, Simplified.</p>
-          <h2>Welcome Back</h2>
-          <p>Sign in to access your hotel workspace.</p>
-        </div>
+        <section className="login-showcase">
+          <Link to="/" className="login-brand">
+            <span className="login-brand-icon">
+              <Hotel size={25} />
+            </span>
+            <span>HOSPIQ<span className="login-brand-dot">.</span></span>
+          </Link>
 
-        {message && (
-          <div
-            className={`login-message ${message.type}`}
-            role="alert"
-            style={{
-              overflowWrap: "anywhere",
-              whiteSpace: "pre-wrap"
-            }}
-          >
-            {message.type === "success" ? (
-              <CheckCircle2 size={18} />
-            ) : (
-              <AlertCircle size={18} />
-            )}
-            <span>{message.text}</span>
-          </div>
-        )}
+          <div className="login-showcase-content">
+            <span className="login-eyebrow">
+              <Sparkles size={14} />
+              SMARTER HOSPITALITY MANAGEMENT
+            </span>
 
-        <form onSubmit={handleLogin}>
-          <div className="form-group">
-            <label htmlFor="email">Email Address</label>
-            <div className="input-wrapper">
-              <Mail size={18} />
-              <input
-                id="email"
-                type="email"
-                placeholder="Enter your email address"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                autoComplete="email"
-                required
-                disabled={loading}
-              />
+            <h1>
+              Welcome to a
+              <span> better way</span>
+              to manage hospitality.
+            </h1>
+
+            <p>
+              Bring your hotel operations together in one organised
+              workspace. Manage rooms, reservations, guests and daily
+              activities with greater clarity and control.
+            </p>
+
+            <div className="login-benefits">
+              <div>
+                <span className="login-benefit-icon"><Hotel size={18} /></span>
+                <span>
+                  <strong>Organised operations</strong>
+                  <small>Keep essential hotel activities connected.</small>
+                </span>
+              </div>
+
+              <div>
+                <span className="login-benefit-icon"><ShieldCheck size={18} /></span>
+                <span>
+                  <strong>Workspace access</strong>
+                  <small>Access your hotel workspace securely.</small>
+                </span>
+              </div>
             </div>
           </div>
 
-          <div className="form-group">
-            <label htmlFor="password">Password</label>
-            <div className="input-wrapper">
-              <Lock size={18} />
-              <input
-                id="password"
-                type={showPassword ? "text" : "password"}
-                placeholder="Enter your password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="current-password"
-                required
-                disabled={loading}
-              />
-              <button
-                type="button"
-                className="password-toggle"
-                onClick={() => setShowPassword(!showPassword)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
+          <div className="login-showcase-quote">
+            “Hospitality is not just about serving guests. It is about
+            creating experiences worth remembering.”
+          </div>
+
+          <div className="login-showcase-footer">
+            <span>EVERY STAY. EVERY DETAIL. UNDER CONTROL.</span>
+            <span>HOSPIQ BY JOMA'S MEDIA</span>
+          </div>
+        </section>
+
+        <section className="login-form-panel">
+          <div className="login-form-inner">
+            <div className="login-mobile-brand">
+              <span className="login-brand-icon"><Hotel size={23} /></span>
+              <strong>HOSPIQ<span>.</span></strong>
+            </div>
+
+            <div className="login-heading">
+              <span className="login-heading-label">YOUR HOTEL WORKSPACE</span>
+              <h2>Welcome back</h2>
+              <p>Sign in to continue managing your hotel.</p>
+            </div>
+
+            {message && (
+              <div
+                className={`login-message ${message.type}`}
+                role="alert"
               >
-                {showPassword ? (
-                  <EyeOff size={18} />
+                {message.type === "success"
+                  ? <CheckCircle2 size={19} />
+                  : <AlertCircle size={19} />}
+                <span>{message.text}</span>
+              </div>
+            )}
+
+            <form className="login-form" onSubmit={handleLogin}>
+              <div className="login-field">
+                <label htmlFor="email">EMAIL ADDRESS</label>
+                <div className="login-input-wrap">
+                  <Mail size={19} />
+                  <input
+                    id="email"
+                    type="email"
+                    placeholder="name@example.com"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    autoComplete="email"
+                    required
+                    disabled={loading}
+                  />
+                </div>
+              </div>
+
+              <div className="login-field">
+                <div className="login-password-label">
+                  <label htmlFor="password">PASSWORD</label>
+                  <Link to="/forgot-password">Forgot password?</Link>
+                </div>
+
+                <div className="login-input-wrap">
+                  <Lock size={19} />
+                  <input
+                    id="password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete="current-password"
+                    required
+                    disabled={loading}
+                  />
+
+                  <button
+                    type="button"
+                    className="login-password-toggle"
+                    onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword
+                      ? <EyeOff size={19} />
+                      : <Eye size={19} />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="login-submit"
+                disabled={loading}
+              >
+                {loading ? (
+                  <>
+                    <LoaderCircle size={19} className="login-spinner" />
+                    Signing in...
+                  </>
                 ) : (
-                  <Eye size={18} />
+                  <>
+                    Sign In to HOSPIQ
+                    <ArrowRight size={19} />
+                  </>
                 )}
               </button>
+            </form>
+
+            <div className="login-register-prompt">
+              <span>New to HOSPIQ?</span>
+              <Link to="/register">Register your hotel</Link>
+            </div>
+
+            <div className="login-security-note">
+              <ShieldCheck size={17} />
+              <span>Your hotel workspace is protected by secure authentication.</span>
+            </div>
+
+            <div className="login-bottom-branding">
+              <span>Powered by <strong>JOMA'S MEDIA</strong></span>
+              <span>Developed by JOMA'S MEDIA</span>
             </div>
           </div>
-
-          <button
-            type="submit"
-            className="login-submit"
-            disabled={loading}
-          >
-            {loading ? (
-              <>
-                <LoaderCircle size={18} className="spin" />
-                Signing in...
-              </>
-            ) : (
-              <>
-                Sign In
-                <ArrowRight size={18} />
-              </>
-            )}
-          </button>
-        </form>
-
-        <div className="login-footer">
-          <p>
-            Don't have a hotel account?{" "}
-            <Link to="/register">Register your hotel</Link>
-          </p>
-
-          <p>
-            <Link to="/forgot-password">Forgot password?</Link>
-          </p>
-        </div>
-
-        <div className="login-branding">
-          <p>Powered by JOMA’S MEDIA</p>
-          <small>Developed by JOMA’S MEDIA</small>
-        </div>
+        </section>
       </motion.div>
     </main>
   );
