@@ -257,6 +257,111 @@ export async function deleteRoomCategory(categoryId) {
 }
 
 // ==========================================
+// STAFF MANAGEMENT
+// ==========================================
+
+export async function getHotelStaff(hotelId) {
+  if (!hotelId) {
+    throw new ApiError("Hotel ID is required.");
+  }
+
+  return apiRequest(
+    `/api/staff?hotel_id=${encodeURIComponent(hotelId)}`
+  );
+}
+
+export async function inviteHotelStaff(staffData) {
+  if (!staffData || typeof staffData !== "object") {
+    throw new ApiError("Employee information is required.");
+  }
+
+  const {
+    hotel_id,
+    full_name,
+    email,
+    phone,
+    department,
+    job_title,
+    role
+  } = staffData;
+
+  if (!hotel_id) {
+    throw new ApiError("Hotel ID is required.");
+  }
+
+  if (!full_name?.trim()) {
+    throw new ApiError("Employee full name is required.");
+  }
+
+  if (!email?.trim()) {
+    throw new ApiError("Employee email address is required.");
+  }
+
+  if (!role) {
+    throw new ApiError("Employee access role is required.");
+  }
+
+  return apiRequest("/api/staff", {
+    method: "POST",
+    body: {
+      hotel_id,
+      full_name: full_name.trim(),
+      email: email.trim().toLowerCase(),
+      phone: phone?.trim() || "",
+      department: department?.trim() || "",
+      job_title: job_title?.trim() || "",
+      role
+    }
+  });
+}
+
+export async function updateHotelStaff(
+  membershipId,
+  staffData
+) {
+  if (!membershipId) {
+    throw new ApiError("Staff membership ID is required.");
+  }
+
+  if (!staffData || typeof staffData !== "object") {
+    throw new ApiError("Staff update information is required.");
+  }
+
+  return apiRequest(
+    `/api/staff/${encodeURIComponent(membershipId)}`,
+    {
+      method: "PATCH",
+      body: staffData
+    }
+  );
+}
+
+export async function revokeHotelStaff(
+  membershipId,
+  reason
+) {
+  if (!membershipId) {
+    throw new ApiError("Staff membership ID is required.");
+  }
+
+  if (!reason?.trim() || reason.trim().length < 5) {
+    throw new ApiError(
+      "Please provide a reason of at least 5 characters."
+    );
+  }
+
+  return apiRequest(
+    `/api/staff/${encodeURIComponent(membershipId)}`,
+    {
+      method: "DELETE",
+      body: {
+        reason: reason.trim()
+      }
+    }
+  );
+}
+
+// ==========================================
 // API HEALTH
 // ==========================================
 
