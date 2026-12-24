@@ -30,158 +30,821 @@ import { apiRequest } from "./lib/api";
 
 import "./App.css";
 
-const messages = [
-  "SMART HOTEL MANAGEMENT",
-  "EVERY STAY. EVERY DETAIL.",
-  "HOSPIQ BY JOMA'S MEDIA",
-  "SIMPLIFY YOUR HOTEL OPERATIONS",
-  "SMARTER HOSPITALITY MANAGEMENT"
+/* HOMEPAGE CONTENT */
+
+const homepageFeatures = [
+  {
+    icon: "🛏️",
+    title: "Room Management",
+    text: "Organise room categories, room numbers, availability, pricing and room status from one central workspace."
+  },
+  {
+    icon: "📅",
+    title: "Reservation Management",
+    text: "Keep track of guest reservations, booking information and room allocation through a structured workflow."
+  },
+  {
+    icon: "👥",
+    title: "Guest Management",
+    text: "Maintain organised guest information and make guest interactions easier to manage."
+  },
+  {
+    icon: "💳",
+    title: "Payment Tracking",
+    text: "Keep hotel payment records organised and maintain better visibility into financial transactions."
+  },
+  {
+    icon: "📊",
+    title: "Reports and Insights",
+    text: "Get a clearer view of hotel activities and operational performance."
+  },
+  {
+    icon: "⚙️",
+    title: "Hotel Workspace",
+    text: "Manage essential hotel information and operations through a dedicated digital workspace."
+  }
 ];
+
+const hospitalityQuotes = [
+  {
+    quote: "Hospitality is not just about providing a place to stay. It is about creating an experience worth remembering.",
+    author: "HOSPIQ HOSPITALITY THOUGHT"
+  },
+  {
+    quote: "Great hospitality begins with attention to the little details.",
+    author: "HOSPIQ HOSPITALITY THOUGHT"
+  },
+  {
+    quote: "A memorable guest experience starts with making people feel welcome.",
+    author: "HOSPIQ HOSPITALITY THOUGHT"
+  }
+];
+
+const homepageFAQs = [
+  {
+    question: "What is HOSPIQ?",
+    answer: "HOSPIQ is a hotel operations management platform designed to help hotels organise important activities such as room management, reservations, guest information and payment tracking."
+  },
+  {
+    question: "Who can use HOSPIQ?",
+    answer: "HOSPIQ is designed for hotels and hospitality businesses that want a more organised way to manage their hotel operations."
+  },
+  {
+    question: "How do I register my hotel?",
+    answer: "Click Register Your Hotel, complete the registration process and follow the instructions to set up your hotel workspace."
+  },
+  {
+    question: "Does each hotel have its own workspace?",
+    answer: "Yes. Each registered hotel has its own workspace for managing its hotel information and operational activities."
+  },
+  {
+    question: "How long is the free trial?",
+    answer: "Every successfully registered hotel workspace receives a 7-day free trial. The trial begins after successful registration and email verification."
+  },
+  {
+    question: "How much is the HOSPIQ activation fee?",
+    answer: "After the free trial, the one-time activation fee is ₦100,000 per hotel workspace. This is not a recurring subscription."
+  },
+  {
+    question: "Can I access HOSPIQ on my phone?",
+    answer: "HOSPIQ is designed with responsive layouts to support access from compatible mobile devices, tablets and computers."
+  }
+];
+
+const homepageBenefits = [
+  "A dedicated hotel workspace",
+  "Organised room information",
+  "Clearer reservation management",
+  "Structured guest records",
+  "Better visibility into hotel activities",
+  "Accessible from supported devices",
+  "A more consistent operational workflow",
+  "A digital foundation for hospitality management"
+];
+
+const marqueeMessages = [
+  "SMART HOTEL MANAGEMENT",
+  "BETTER GUEST EXPERIENCES",
+  "SIMPLIFIED HOTEL OPERATIONS",
+  "SMARTER HOSPITALITY",
+  "EVERY STAY. EVERY DETAIL.",
+  "HOSPIQ BY JOMA'S MEDIA"
+];
+
+/* HOMEPAGE */
 
 function Home() {
   return (
-    <main className="hospiq-home">
-      <motion.div
-        className="hospiq-glow glow-one"
-        animate={{
-          scale: [1, 1.25, 1],
-          opacity: [0.2, 0.4, 0.2]
-        }}
-        transition={{ duration: 6, repeat: Infinity }}
-      />
+    <main className="hospiq-site">
 
-      <motion.div
-        className="hospiq-glow glow-two"
-        animate={{
-          scale: [1.2, 1, 1.2],
-          opacity: [0.15, 0.35, 0.15]
-        }}
-        transition={{ duration: 7, repeat: Infinity }}
-      />
+      {/* NAVIGATION */}
 
-      <motion.div
-        className="hospiq-content"
-        initial={{ opacity: 0, y: 45, scale: 0.94 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 1, ease: "easeOut" }}
-      >
-        <motion.div
-          className="hospiq-logo"
-          animate={{
-            y: [0, -9, 0],
-            rotate: [0, 3, -3, 0]
-          }}
-          transition={{ duration: 4, repeat: Infinity }}
-        >
-          H
-        </motion.div>
+      <header className="site-header">
+        <div className="site-header-inner">
 
-        <motion.p
-          className="hospiq-label"
-          initial={{ opacity: 0, letterSpacing: "2px" }}
-          animate={{ opacity: 1, letterSpacing: "5px" }}
-          transition={{ duration: 1.2 }}
-        >
-          HOTEL MANAGEMENT SYSTEM
-        </motion.p>
+          <a href="/" className="site-logo">
+            <span className="site-logo-icon">H</span>
+            <span>HOSPIQ<span>.</span></span>
+          </a>
 
-        <motion.h1
-          initial={{ opacity: 0, scale: 0.7, y: 30 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{
-            delay: 0.3,
-            duration: 0.9,
-            type: "spring",
-            stiffness: 100
-          }}
-        >
-          HOSPIQ<span>.</span>
-        </motion.h1>
+          <nav className="site-nav">
+            <a href="#home">Home</a>
+            <a href="#about">About</a>
+            <a href="#features">Features</a>
+            <a href="#hospitality">Hospitality</a>
+            <a href="#pricing">Pricing</a>
+            <a href="#faq">FAQs</a>
+          </nav>
 
-        <motion.p
-          className="hospiq-tagline"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.7, duration: 0.8 }}
-        >
-          Every Stay. Every Detail. Under Control.
-        </motion.p>
+          <div className="site-header-actions">
+            <a href="/login" className="site-login-link">
+              Sign In
+            </a>
 
-        <motion.div
-          className="hospiq-marquee"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1 }}
-        >
+            <a href="/register" className="site-register-link">
+              Get Started <span>→</span>
+            </a>
+          </div>
+
+        </div>
+      </header>
+
+      {/* HERO */}
+
+      <section className="site-hero" id="home">
+
+        <div className="site-hero-glow" />
+
+        <div className="site-hero-inner">
+
           <motion.div
-            className="hospiq-marquee-track"
+            className="site-hero-copy"
+            initial={{ opacity: 0, x: -35 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.8 }}
+          >
+
+            <span className="site-eyebrow">
+              <span className="site-eyebrow-dot" />
+              THE SMARTER WAY TO MANAGE HOSPITALITY
+            </span>
+
+            <h1>
+              Hospitality management,
+              <span> brought together.</span>
+            </h1>
+
+            <p>
+              From room management to reservations, guest
+              information and daily hotel operations, HOSPIQ
+              helps bring essential hotel activities into one
+              organised digital workspace.
+            </p>
+
+            <div className="site-hero-actions">
+
+              <motion.a
+                href="/register"
+                className="site-primary-button"
+                whileHover={{ y: -4 }}
+                whileTap={{ scale: 0.97 }}
+              >
+                Register Your Hotel <span>→</span>
+              </motion.a>
+
+              <a
+                href="/login"
+                className="site-secondary-button"
+              >
+                Sign In to Workspace
+              </a>
+
+            </div>
+
+            <div className="site-hero-note">
+              <span>✦</span>
+              7-day free trial for every registered hotel workspace.
+            </div>
+
+          </motion.div>
+
+          {/* DASHBOARD PREVIEW */}
+
+          <motion.div
+            className="site-hero-visual"
+            initial={{ opacity: 0, scale: 0.85, y: 25 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.9, delay: 0.2 }}
+          >
+
+            <div className="site-visual-top">
+              <span className="site-visual-brand">
+                HOSPIQ WORKSPACE
+              </span>
+
+              <span className="site-visual-status">
+                ● MANAGEMENT OVERVIEW
+              </span>
+            </div>
+
+            <div className="site-visual-welcome">
+              <small>YOUR HOTEL. YOUR OPERATIONS.</small>
+
+              <h3>Everything in its right place.</h3>
+
+              <p>
+                A more organised approach to hotel management.
+              </p>
+            </div>
+
+            <div className="site-visual-stats">
+
+              <div>
+                <span>ROOMS</span>
+                <strong>01</strong>
+                <small>Room management</small>
+              </div>
+
+              <div>
+                <span>GUESTS</span>
+                <strong>02</strong>
+                <small>Guest information</small>
+              </div>
+
+              <div>
+                <span>BOOKINGS</span>
+                <strong>03</strong>
+                <small>Reservations</small>
+              </div>
+
+            </div>
+
+            <div className="site-visual-bottom">
+              <span>✦</span>
+
+              <div>
+                <strong>EVERY STAY. EVERY DETAIL.</strong>
+                <small>UNDER CONTROL.</small>
+              </div>
+            </div>
+
+            <motion.div
+              className="site-floating-card"
+              animate={{ y: [0, -10, 0] }}
+              transition={{
+                duration: 4,
+                repeat: Infinity
+              }}
+            >
+              <span>✦</span>
+
+              <div>
+                <strong>SMARTER OPERATIONS</strong>
+                <small>Powered by HOSPIQ</small>
+              </div>
+            </motion.div>
+
+          </motion.div>
+
+        </div>
+
+        {/* MOVING TEXT */}
+
+        <div className="site-marquee">
+          <motion.div
+            className="site-marquee-track"
             animate={{ x: ["0%", "-50%"] }}
             transition={{
-              duration: 25,
+              duration: 28,
               repeat: Infinity,
               ease: "linear"
             }}
           >
-            {[...messages, ...messages].map((message, index) => (
-              <span key={index}>
-                {message}
-                <b>✦</b>
-              </span>
-            ))}
+            {[...marqueeMessages, ...marqueeMessages].map(
+              (message, index) => (
+                <span key={index}>
+                  {message}
+                  <b>✦</b>
+                </span>
+              )
+            )}
           </motion.div>
-        </motion.div>
+        </div>
 
-        <motion.div
-          className="hospiq-home-actions"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.1 }}
-        >
-          <motion.a
+      </section>
+
+      {/* ABOUT */}
+
+      <section className="site-intro section-pad" id="about">
+
+        <div className="site-section-heading">
+
+          <span className="site-section-label">
+            INTRODUCING HOSPIQ
+          </span>
+
+          <h2>
+            Hotel management should feel
+            <span> more organised.</span>
+          </h2>
+
+          <p>
+            Hospitality businesses handle many moving parts
+            every day. Room availability, reservations, guest
+            records, payments and staff coordination all
+            require attention.
+
+            HOSPIQ is built to help bring these essential
+            activities into one place.
+          </p>
+
+        </div>
+
+        <div className="site-intro-grid">
+
+          <div className="site-intro-card dark">
+            <span className="site-card-number">
+              01 / CLARITY
+            </span>
+
+            <h3>See your operations more clearly.</h3>
+
+            <p>
+              Keep important hotel information organised
+              instead of relying on scattered records and
+              disconnected processes.
+            </p>
+          </div>
+
+          <div className="site-intro-card blue">
+            <span className="site-card-number">
+              02 / CONTROL
+            </span>
+
+            <h3>Manage important details in one workspace.</h3>
+
+            <p>
+              Build a more structured way to handle the
+              daily activities that keep your hotel running.
+            </p>
+          </div>
+
+          <div className="site-intro-card gold">
+            <span className="site-card-number">
+              03 / EXPERIENCE
+            </span>
+
+            <h3>Make room for better guest experiences.</h3>
+
+            <p>
+              When operations are better organised, your
+              team can focus more attention on the people
+              who matter: your guests.
+            </p>
+          </div>
+
+        </div>
+
+      </section>
+
+      {/* FEATURES */}
+
+      <section className="site-features section-pad" id="features">
+
+        <div className="site-section-heading">
+
+          <span className="site-section-label">
+            WHAT HOSPIQ BRINGS TOGETHER
+          </span>
+
+          <h2>
+            Essential tools for
+            <span> everyday hotel operations.</span>
+          </h2>
+
+          <p>
+            A connected workspace designed around the
+            important responsibilities involved in running
+            a hospitality business.
+          </p>
+
+        </div>
+
+        <div className="site-feature-grid">
+
+          {homepageFeatures.map((feature, index) => (
+
+            <motion.article
+              className="site-feature-card"
+              key={feature.title}
+              initial={{ opacity: 0, y: 25 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true }}
+              transition={{ delay: index * 0.07 }}
+            >
+
+              <div className="site-feature-icon">
+                {feature.icon}
+              </div>
+
+              <span className="site-feature-number">
+                FEATURE 0{index + 1}
+              </span>
+
+              <h3>{feature.title}</h3>
+
+              <p>{feature.text}</p>
+
+              <span className="site-feature-arrow">
+                ↗
+              </span>
+
+            </motion.article>
+
+          ))}
+
+        </div>
+
+      </section>
+
+      {/* HOSPITALITY INFORMATION */}
+
+      <section
+        className="site-hospitality section-pad"
+        id="hospitality"
+      >
+
+        <div className="site-hospitality-content">
+
+          <span className="site-section-label">
+            THE HOSPITALITY STANDARD
+          </span>
+
+          <h2>
+            Technology supports the operation.
+            <span> People create the experience.</span>
+          </h2>
+
+          <p>
+            Hospitality goes beyond providing a room or
+            a place to stay. It is about comfort, service,
+            attention, cleanliness, communication and the
+            memories guests take home.
+          </p>
+
+          <p>
+            HOSPIQ is designed to support the operational
+            side of that responsibility, helping hospitality
+            teams organise the details so they can give more
+            attention to service.
+          </p>
+
+          <a
             href="/register"
-            className="hospiq-home-button primary"
-            whileHover={{ scale: 1.05, y: -3 }}
-            whileTap={{ scale: 0.96 }}
+            className="site-primary-button"
           >
-            Register Your Hotel
-          </motion.a>
+            Start with HOSPIQ <span>→</span>
+          </a>
 
-          <motion.a
+        </div>
+
+        <div className="site-hospitality-points">
+
+          {[
+            {
+              number: "01",
+              title: "Guest satisfaction",
+              text: "Make guest information and service processes easier to organise."
+            },
+            {
+              number: "02",
+              title: "Operational consistency",
+              text: "Build structured routines for everyday hotel responsibilities."
+            },
+            {
+              number: "03",
+              title: "Attention to detail",
+              text: "Keep track of the important details that support a better stay."
+            },
+            {
+              number: "04",
+              title: "Professional service",
+              text: "Give your team a clearer operational foundation."
+            }
+          ].map((item) => (
+
+            <div
+              className="site-hospitality-point"
+              key={item.number}
+            >
+
+              <span>{item.number}</span>
+
+              <div>
+                <h3>{item.title}</h3>
+                <p>{item.text}</p>
+              </div>
+
+            </div>
+
+          ))}
+
+        </div>
+
+      </section>
+
+      {/* BENEFITS */}
+
+      <section className="site-benefits section-pad">
+
+        <div className="site-benefits-heading">
+
+          <span className="site-section-label">
+            WHY HOSPIQ
+          </span>
+
+          <h2>
+            A more organised way to run your hotel.
+          </h2>
+
+          <p>
+            Built to help hospitality businesses move
+            towards clearer, more connected day-to-day
+            operations.
+          </p>
+
+        </div>
+
+        <div className="site-benefit-list">
+
+          {homepageBenefits.map((benefit) => (
+
+            <div key={benefit}>
+              <span>✓</span>
+              <p>{benefit}</p>
+            </div>
+
+          ))}
+
+        </div>
+
+      </section>
+
+      {/* HOSPITALITY QUOTES */}
+
+      <section className="site-quotes section-pad">
+
+        <div className="site-section-heading">
+
+          <span className="site-section-label">
+            HOSPITALITY THOUGHTS
+          </span>
+
+          <h2>
+            Hospitality is an
+            <span> experience.</span>
+          </h2>
+
+          <p>
+            Thoughts that remind us what great hospitality
+            is all about.
+          </p>
+
+        </div>
+
+        <div className="site-quote-grid">
+
+          {hospitalityQuotes.map((item, index) => (
+
+            <article
+              className="site-quote-card"
+              key={item.quote}
+            >
+
+              <span className="site-quote-mark">
+                “
+              </span>
+
+              <p>{item.quote}</p>
+
+              <small>{item.author}</small>
+
+              <span className="site-quote-index">
+                0{index + 1}
+              </span>
+
+            </article>
+
+          ))}
+
+        </div>
+
+      </section>
+
+      {/* PRICING */}
+
+      <section
+        className="site-pricing section-pad"
+        id="pricing"
+      >
+
+        <div className="site-pricing-card">
+
+          <div>
+
+            <span className="site-section-label">
+              SIMPLE HOTEL WORKSPACE PRICING
+            </span>
+
+            <h2>
+              Start with 7 days on us.
+            </h2>
+
+            <p>
+              Explore your HOSPIQ hotel workspace with a
+              7-day free trial. After the trial, activate
+              your hotel workspace with a one-time payment.
+            </p>
+
+          </div>
+
+          <div className="site-price">
+
+            <small>ONE-TIME ACTIVATION</small>
+
+            <strong>₦100,000</strong>
+
+            <span>
+              Per hotel workspace · Not recurring
+            </span>
+
+            <a
+              href="/register"
+              className="site-primary-button"
+            >
+              Register Your Hotel <span>→</span>
+            </a>
+
+          </div>
+
+        </div>
+
+        <p className="site-pricing-note">
+          Your trial begins after successful hotel
+          registration and email verification. Existing
+          workspace records remain available according
+          to HOSPIQ access policies.
+        </p>
+
+      </section>
+
+      {/* FAQ */}
+
+      <section className="site-faq section-pad" id="faq">
+
+        <div className="site-section-heading">
+
+          <span className="site-section-label">
+            NEED TO KNOW
+          </span>
+
+          <h2>
+            Frequently asked
+            <span> questions.</span>
+          </h2>
+
+          <p>
+            Helpful information to get you started with HOSPIQ.
+          </p>
+
+        </div>
+
+        <div className="site-faq-list">
+
+          {homepageFAQs.map((faq) => (
+
+            <details
+              className="site-faq-item"
+              key={faq.question}
+            >
+
+              <summary>
+                <span>{faq.question}</span>
+                <b>+</b>
+              </summary>
+
+              <p>{faq.answer}</p>
+
+            </details>
+
+          ))}
+
+        </div>
+
+      </section>
+
+      {/* FINAL CALL TO ACTION */}
+
+      <section className="site-final-cta">
+
+        <span className="site-section-label">
+          YOUR HOTEL. YOUR NEXT CHAPTER.
+        </span>
+
+        <h2>
+          Bring your hotel operations together with HOSPIQ.
+        </h2>
+
+        <p>
+          Take a step towards a more organised hospitality
+          operation. Create your hotel workspace today.
+        </p>
+
+        <div className="site-hero-actions">
+
+          <a
+            href="/register"
+            className="site-primary-button"
+          >
+            Get Started Today <span>→</span>
+          </a>
+
+          <a
             href="/login"
-            className="hospiq-home-button secondary"
-            whileHover={{ scale: 1.05, y: -3 }}
-            whileTap={{ scale: 0.96 }}
+            className="site-secondary-button"
           >
-            Sign In
-          </motion.a>
-        </motion.div>
+            Already registered? Sign In
+          </a>
 
-        <motion.div
-          className="hospiq-brand-credit"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.3 }}
-        >
-          <p>
+        </div>
+
+      </section>
+
+      {/* FOOTER */}
+
+      <footer className="site-footer">
+
+        <div className="site-footer-main">
+
+          <div className="site-footer-brand">
+
+            <a href="/" className="site-logo">
+              <span className="site-logo-icon">H</span>
+              <span>HOSPIQ<span>.</span></span>
+            </a>
+
+            <p>
+              Every Stay. Every Detail. Under Control.
+            </p>
+
+            <small>
+              A smarter approach to hotel operations
+              and hospitality management.
+            </small>
+
+          </div>
+
+          <div className="site-footer-links">
+
+            <strong>EXPLORE</strong>
+
+            <a href="#about">About HOSPIQ</a>
+            <a href="#features">Features</a>
+            <a href="#hospitality">Hospitality</a>
+            <a href="#pricing">Pricing</a>
+            <a href="#faq">FAQs</a>
+
+          </div>
+
+          <div className="site-footer-links">
+
+            <strong>YOUR ACCOUNT</strong>
+
+            <a href="/register">Register Your Hotel</a>
+            <a href="/login">Sign In</a>
+
+          </div>
+
+        </div>
+
+        <div className="site-footer-bottom">
+
+          <span>
+            © {new Date().getFullYear()} HOSPIQ. All rights reserved.
+          </span>
+
+          <span>
             Developed by <strong>JOMA'S MEDIA</strong>
-          </p>
+          </span>
 
-          <p>
+          <span>
             Powered by <strong>JOMA'S MEDIA</strong>
-          </p>
-        </motion.div>
+          </span>
 
-        <motion.div
-          className="hospiq-scroll-indicator"
-          animate={{
-            y: [0, 8, 0],
-            opacity: [0.5, 1, 0.5]
-          }}
-          transition={{ duration: 2, repeat: Infinity }}
-        >
-          ✦
-        </motion.div>
-      </motion.div>
+        </div>
+
+      </footer>
+
     </main>
   );
 }
@@ -255,11 +918,21 @@ function SuperAdminRoute({ children }) {
 function HotelApplicationRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<Home />} />
 
-      <Route path="/register" element={<Register />} />
+      <Route
+        path="/"
+        element={<Home />}
+      />
 
-      <Route path="/login" element={<Login />} />
+      <Route
+        path="/register"
+        element={<Register />}
+      />
+
+      <Route
+        path="/login"
+        element={<Login />}
+      />
 
       <Route
         path="/auth/callback"
@@ -267,6 +940,7 @@ function HotelApplicationRoutes() {
       />
 
       <Route element={<ProtectedRoute />}>
+
         <Route
           path="/dashboard"
           element={<Dashboard />}
@@ -276,12 +950,14 @@ function HotelApplicationRoutes() {
           path="/subscription"
           element={<Subscription />}
         />
+
       </Route>
 
       <Route
         path="*"
         element={<Navigate to="/" replace />}
       />
+
     </Routes>
   );
 }
@@ -291,6 +967,7 @@ function HotelApplicationRoutes() {
 function ApplicationRoutes() {
   return (
     <Routes>
+
       <Route
         path="/admin/login"
         element={<AdminLogin />}
@@ -313,9 +990,12 @@ function ApplicationRoutes() {
           </WorkspaceProvider>
         }
       />
+
     </Routes>
   );
 }
+
+/* MAIN APPLICATION */
 
 export default function App() {
   return (
