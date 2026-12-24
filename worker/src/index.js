@@ -919,7 +919,7 @@ async function rejectLicensePayment(request, env, cors) {
 }
 
 // =====================================================
-// HOSPIQ API ROUTER
+// HOSPIQ API ROUTER AND FRONTEND
 // =====================================================
 
 export default {
@@ -1109,6 +1109,44 @@ export default {
           received_path: pathname,
           received_method: method
         }, 404, cors);
+      }
+
+      // =================================================
+      // REACT FRONTEND / SPA FALLBACK
+      // =================================================
+
+      if (method === "GET" || method === "HEAD") {
+        if (!env.ASSETS) {
+          return json({
+            error: "Frontend assets are not configured."
+          }, 503, cors);
+        }
+
+        // First, try to serve the requested file normally.
+        const assetResponse = await env.ASSETS.fetch(request);
+
+        // Existing files such as JS, CSS, images and fonts
+        // are returned without modification.
+        if (assetResponse.status !== 404) {
+          return assetResponse;
+        }
+
+        // Only browser HTML navigation should fall back
+        // to the React application's index.html.
+        const accept = request.headers.get("Accept") || "";
+
+        if (accept.includes("text/html")) {
+          const indexUrl = new URL("/index.html", url);
+
+          const indexRequest = new Request(indexUrl.toString(), {
+            method,
+            headers: request.headers
+          });
+
+          return await env.ASSETS.fetch(indexRequest);
+        }
+
+        return assetResponse;
       }
 
       return json({
