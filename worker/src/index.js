@@ -1,4 +1,3 @@
-
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), {
     status,
@@ -1188,6 +1187,383 @@ async function deleteRoom(request, env, cors, user, roomId) {
 }
 
 // =====================================================
+// STAFF MANAGEMENT
+// =====================================================
+
+async function supabaseUserRpc(request, env, functionName, args = {}) {
+  const authorization = request.headers.get("Authorization");
+
+  const response = await fetch(
+    `${getSupabaseUrl(env)}/rest/v1/rpc/${functionName}`,
+    {
+      method: "POST",
+      headers: {
+        apikey: env.SUPABASE_ANON_KEY,
+        Authorization: authorization || "",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(args)
+    }
+  );
+
+  const responseText = await response.text();
+
+  if (!response.ok) {
+    let details = {};
+
+    try {
+      details = JSON.parse(responseText);
+    } catch {
+      // Keep database details private.
+    }
+
+    throw new SupabaseError(
+      details.message || "Staff database operation failed.",
+      response.status,
+      details.code || null
+    );
+  }
+
+  if (!responseText) return null;
+
+  try {
+    return JSON.parse(responseText);
+  } catch {
+    throw new Error("Invalid staff database response.");
+  }
+}
+
+async function listHotelStaff(request, env, cors, user) {
+  const url = new URL(request.url);
+  const hotelId = cleanText(url.searchParams.get("hotel_id"), 50);
+
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  if (!requireManagementRole(access)) {
+    return json({
+      error: "Only the hotel owner or manager can view staff records."
+    }, 403, cors);
+  }
+
+  const staff = await supabaseUserRpc(
+    request,
+    env,
+    "get_hotel_staff",
+    { p_hotel_id: hotelId }
+  );
+
+  return json({
+    success: true,
+    staff: Array.isArray(staff) ? staff : []
+  }, 200, cors);
+}
+
+async function inviteHotelStaff(request, env, cors, user) {
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return json({ error: "Invalid employee information." }, 400, cors);
+  }
+
+  const hotelId = cleanText(body.hotel_id, 50);
+  const fullName = cleanText(body.full_name, 100);
+  const email = cleanText(body.email, 254).toLowerCase();
+  const phone = cleanText(body.phone, 30);
+  const department = cleanText(body.department, 80);
+  const jobTitle = cleanText(body.job_title, 100);
+  const role = cleanText(body.role, 30).toLowerCase();
+
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const permissionError = checkManagementPermission(access);
+
+  if (permissionError) {
+    return json(permissionError, permissionError.status, cors);
+  }
+
+  if (fullName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return json({
+      error: "Enter a valid employee name and email address."
+    }, 400, cors);
+  }
+
+  if (phone.length < 7 || department.length < 2 || jobTitle.length < 2) {
+    return json({
+      error: "Phone, department and job title are required."
+    }, 400, cors);
+  }
+
+  if (!["manager", "receptionist"].includes(role)) {
+    return json({ error: "Select a valid staff access role." }, 400, cors);
+  }
+
+  if (access.membership.role === "manager" && role !== "receptionist") {
+    return json({
+      error: "Managers can only invite receptionists."
+    }, 403, cors);
+  }
+
+  const redirectBase = (env.APP_URL || "https://hospiq.jomamedia.com.ng")
+    .replace(/\/$/, "");
+  const redirectUrl = `${redirectBase}/auth/callback?type=invite`;
+  const inviteUrl = new URL(`${getSupabaseUrl(env)}/auth/v1/invite`);
+  inviteUrl.searchParams.set("redirect_to", redirectUrl);
+
+  const inviteResponse = await fetch(inviteUrl.toString(), {
+    method: "POST",
+    headers: {
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      email,
+      data: { full_name: fullName },
+      redirect_to: redirectUrl
+    })
+  });
+
+  const inviteResult = await inviteResponse.json().catch(() => ({}));
+
+  const invitedUserId = inviteResult.id || inviteResult.user?.id;
+
+  if (!inviteResponse.ok || !invitedUserId) {
+    const message = String(
+      inviteResult.msg || inviteResult.message || inviteResult.error_description || ""
+    ).toLowerCase();
+
+    if (
+      inviteResponse.status === 422 ||
+      message.includes("already") ||
+      message.includes("registered")
+    ) {
+      return json({
+        error: "This email address is already registered. Use another email address."
+      }, 409, cors);
+    }
+
+    console.error("Staff invitation failed:", {
+      status: inviteResponse.status,
+      message: inviteResult.message || inviteResult.msg || null
+    });
+
+    return json({
+      error: "The employee invitation could not be sent. Check Supabase email/SMTP configuration and try again."
+    }, 502, cors);
+  }
+
+  let membershipId = null;
+
+  try {
+    const rpcResult = await supabaseUserRpc(
+      request,
+      env,
+      "add_hotel_staff",
+      {
+        p_hotel_id: hotelId,
+        p_user_id: invitedUserId,
+        p_role: role
+      }
+    );
+
+    membershipId = typeof rpcResult === "string"
+      ? rpcResult
+      : Array.isArray(rpcResult)
+        ? rpcResult[0]
+        : rpcResult;
+
+    if (membershipId && typeof membershipId === "object") {
+      membershipId =
+        membershipId.add_hotel_staff ||
+        membershipId.id ||
+        Object.values(membershipId)[0];
+    }
+
+    if (!isValidUuid(membershipId)) {
+      throw new Error("Staff membership was not created.");
+    }
+
+    await supabaseAdminRequest(
+      env,
+      "hotel_staff_details",
+      {
+        method: "POST",
+        prefer: "return=minimal",
+        body: {
+          membership_id: membershipId,
+          hotel_id: hotelId,
+          phone,
+          department,
+          job_title: jobTitle
+        }
+      }
+    );
+  } catch (error) {
+    try {
+      await fetch(
+        `${getSupabaseUrl(env)}/auth/v1/admin/users/${invitedUserId}`,
+        {
+          method: "DELETE",
+          headers: {
+            apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`
+          }
+        }
+      );
+    } catch {
+      // Cleanup is best-effort; never expose service credentials or raw errors.
+    }
+
+    console.error("Staff membership creation failed:", {
+      name: error?.name || "Error",
+      status: error?.status || null,
+      code: error?.code || null
+    });
+
+    return json({
+      error: "The invitation was created but the employee could not be added to this hotel. Please retry or contact support."
+    }, 500, cors);
+  }
+
+  return json({
+    success: true,
+    message: "Employee invitation sent successfully.",
+    staff: {
+      membership_id: membershipId,
+      staff_user_id: invitedUserId,
+      staff_name: fullName,
+      staff_email: email,
+      staff_role: role,
+      staff_status: "active",
+      staff_phone: phone,
+      staff_department: department,
+      staff_job_title: jobTitle,
+      invitation_accepted: false
+    }
+  }, 201, cors);
+}
+
+async function updateHotelStaff(request, env, cors, user, membershipId) {
+  if (!isValidUuid(membershipId)) {
+    return json({ error: "Invalid staff membership ID." }, 400, cors);
+  }
+
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return json({ error: "Invalid staff update." }, 400, cors);
+  }
+
+  const hotelId = cleanText(body.hotel_id, 50);
+  const role = cleanText(body.role, 30).toLowerCase();
+  const status = cleanText(body.status, 30).toLowerCase();
+
+  if (!isValidUuid(hotelId)) {
+    return json({ error: "A valid hotel workspace is required." }, 400, cors);
+  }
+
+  if (!["manager", "receptionist"].includes(role)) {
+    return json({ error: "Invalid staff role." }, 400, cors);
+  }
+
+  if (!["active", "suspended", "revoked"].includes(status)) {
+    return json({ error: "Invalid staff status." }, 400, cors);
+  }
+
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const permissionError = checkManagementPermission(access);
+
+  if (permissionError) {
+    return json(permissionError, permissionError.status, cors);
+  }
+
+  if (access.membership.role === "manager" && role !== "receptionist") {
+    return json({
+      error: "Managers can only assign the receptionist role."
+    }, 403, cors);
+  }
+
+  await supabaseUserRpc(
+    request,
+    env,
+    "update_hotel_staff",
+    {
+      p_hotel_id: hotelId,
+      p_membership_id: membershipId,
+      p_new_role: role,
+      p_new_status: status
+    }
+  );
+
+  return json({
+    success: true,
+    message: "Staff record updated successfully."
+  }, 200, cors);
+}
+
+async function revokeHotelStaff(request, env, cors, user, membershipId) {
+  if (!isValidUuid(membershipId)) {
+    return json({ error: "Invalid staff membership ID." }, 400, cors);
+  }
+
+  const body = await readJsonBody(request);
+
+  if (!body) {
+    return json({ error: "Invalid staff removal request." }, 400, cors);
+  }
+
+  const hotelId = cleanText(body.hotel_id, 50);
+  const reason = cleanText(body.reason, 500);
+
+  if (!isValidUuid(hotelId) || reason.length < 5) {
+    return json({
+      error: "A valid hotel workspace and a reason of at least 5 characters are required."
+    }, 400, cors);
+  }
+
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return json({ error: access.error }, access.status, cors);
+  }
+
+  const permissionError = checkManagementPermission(access);
+
+  if (permissionError) {
+    return json(permissionError, permissionError.status, cors);
+  }
+
+  await supabaseUserRpc(
+    request,
+    env,
+    "revoke_hotel_staff",
+    {
+      p_hotel_id: hotelId,
+      p_membership_id: membershipId,
+      p_reason: reason
+    }
+  );
+
+  return json({
+    success: true,
+    message: "Staff access revoked successfully."
+  }, 200, cors);
+}
+
+// =====================================================
 // REGISTRATION
 // =====================================================
 
@@ -1886,6 +2262,67 @@ export default {
             }
           }, 500, cors);
         }
+      }
+
+      // STAFF MANAGEMENT
+      const isStaffRoute =
+        pathname === "/api/staff" ||
+        pathname.startsWith("/api/staff/");
+
+      if (isStaffRoute) {
+        const missing = missingEnvironment(env, [
+          "SUPABASE_URL",
+          "SUPABASE_ANON_KEY",
+          "SUPABASE_SERVICE_ROLE_KEY"
+        ]);
+
+        if (missing.length) {
+          return json({
+            error: "Staff service is not configured."
+          }, 503, cors);
+        }
+
+        const auth = await requireUser(request, env, cors);
+
+        if (auth.error) return auth.error;
+
+        if (pathname === "/api/staff") {
+          if (method === "GET") {
+            return await listHotelStaff(request, env, cors, auth.user);
+          }
+
+          if (method === "POST") {
+            return await inviteHotelStaff(request, env, cors, auth.user);
+          }
+
+          return json({
+            error: "Method not allowed for staff."
+          }, 405, cors);
+        }
+
+        const staffMatch = pathname.match(
+          /^\/api\/staff\/([0-9a-f-]+)$/i
+        );
+
+        if (staffMatch) {
+          const membershipId = staffMatch[1];
+
+          if (method === "PATCH") {
+            return await updateHotelStaff(
+              request, env, cors, auth.user, membershipId
+            );
+          }
+
+          if (method === "DELETE") {
+            return await revokeHotelStaff(
+              request, env, cors, auth.user, membershipId
+            );
+          }
+        }
+
+        return json({
+          error: "Staff endpoint not found."
+        }, 404, cors);
       }
 
       // ROOMS AND CATEGORIES: AUTHENTICATION
