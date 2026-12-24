@@ -5,13 +5,10 @@
 -- Developed by JOMA'S MEDIA
 -- =====================================================
 
-
--- =====================================================
 -- 1. OWNERSHIP SUPPORT CASES
--- =====================================================
 
 create table public.hotel_ownership_support_cases (
-  id uuid primary key default public.gen_random_uuid(),
+  id uuid primary key default gen_random_uuid(),
 
   hotel_id uuid not null
     references public.hotels(id) on delete restrict,
@@ -49,7 +46,7 @@ create table public.hotel_ownership_support_cases (
   support_reference text not null unique
     default (
       'HOSPIQ-CASE-' ||
-      upper(substr(replace(public.gen_random_uuid()::text, '-', ''), 1, 12))
+      upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
     ),
 
   assigned_to uuid
@@ -77,10 +74,7 @@ create table public.hotel_ownership_support_cases (
     )
 );
 
-
--- =====================================================
 -- 2. INDEXES
--- =====================================================
 
 create index ownership_support_hotel_idx
 on public.hotel_ownership_support_cases(hotel_id);
@@ -97,10 +91,7 @@ on public.hotel_ownership_support_cases(created_at desc);
 create index ownership_support_assignee_idx
 on public.hotel_ownership_support_cases(assigned_to);
 
-
--- =====================================================
 -- 3. PREVENT DUPLICATE OPEN CASES
--- =====================================================
 
 create unique index one_open_recovery_case_per_user_hotel
 on public.hotel_ownership_support_cases(
@@ -114,20 +105,14 @@ where status in (
   'more_information_required'
 );
 
-
--- =====================================================
 -- 4. UPDATED AT TRIGGER
--- =====================================================
 
 create trigger set_ownership_support_updated_at
 before update on public.hotel_ownership_support_cases
 for each row
 execute function public.set_updated_at();
 
-
--- =====================================================
 -- 5. ROW LEVEL SECURITY
--- =====================================================
 
 alter table public.hotel_ownership_support_cases
 enable row level security;
@@ -140,10 +125,7 @@ using (
   submitted_by = (select auth.uid())
 );
 
-
--- =====================================================
 -- 6. RESTRICT DIRECT WRITES AND PRIVATE COLUMNS
--- =====================================================
 
 revoke all on public.hotel_ownership_support_cases
 from public, anon, authenticated;
@@ -166,10 +148,7 @@ grant select (
 on public.hotel_ownership_support_cases
 to authenticated;
 
-
--- =====================================================
 -- 7. SUBMIT OWNERSHIP SUPPORT CASE
--- =====================================================
 
 create or replace function public.submit_hotel_ownership_support_case(
   p_hotel_id uuid,
@@ -222,7 +201,6 @@ begin
     raise exception 'Description must contain between 30 and 3000 characters.';
   end if;
 
-  -- Lock workspace while authorization is checked.
   perform 1
   from public.hotels
   where id = p_hotel_id
@@ -232,7 +210,6 @@ begin
     raise exception 'Unable to submit a case for this workspace.';
   end if;
 
-  -- Active hotel membership.
   select exists (
     select 1
     from public.hotel_memberships
@@ -242,7 +219,6 @@ begin
   )
   into v_authorized;
 
-  -- Original workspace creator.
   if not v_authorized then
     select exists (
       select 1
@@ -253,7 +229,6 @@ begin
     into v_authorized;
   end if;
 
-  -- Historical ownership-transfer participant.
   if not v_authorized then
     select exists (
       select 1
@@ -316,10 +291,7 @@ begin
 end;
 $$;
 
-
--- =====================================================
 -- 8. WITHDRAW OWN SUPPORT CASE
--- =====================================================
 
 create or replace function public.withdraw_hotel_ownership_support_case(
   p_case_id uuid
@@ -349,7 +321,6 @@ begin
     raise exception 'Support case not found.';
   end if;
 
-  -- Lock hotel before case.
   perform 1
   from public.hotels
   where id = v_hotel_id
@@ -401,10 +372,7 @@ begin
 end;
 $$;
 
-
--- =====================================================
 -- 9. SUPER ADMIN ASSIGN CASE
--- =====================================================
 -- SERVICE ROLE ONLY.
 --
 -- Cloudflare Worker requirements:
@@ -492,10 +460,7 @@ begin
 end;
 $$;
 
-
--- =====================================================
 -- 10. SUPER ADMIN REVIEW CASE
--- =====================================================
 -- SERVICE ROLE ONLY.
 -- The Worker must authenticate and authorize p_actor_id.
 
@@ -619,10 +584,7 @@ begin
 end;
 $$;
 
-
--- =====================================================
 -- 11. FUNCTION PERMISSIONS
--- =====================================================
 
 revoke all on function
 public.submit_hotel_ownership_support_case(
@@ -646,7 +608,6 @@ public.admin_review_ownership_support_case(
 )
 from public, anon, authenticated;
 
-
 grant execute on function
 public.submit_hotel_ownership_support_case(
   uuid, text, text, text
@@ -668,7 +629,6 @@ public.admin_review_ownership_support_case(
   uuid, uuid, text, text, text
 )
 to service_role;
-
 
 -- =====================================================
 -- END OF MIGRATION 012
