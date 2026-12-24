@@ -26,9 +26,7 @@ async function getAccessToken() {
   const { data, error } = await supabase.auth.getSession();
 
   if (error) {
-    throw new ApiError(
-      "Unable to retrieve your authentication session."
-    );
+    throw new ApiError("Unable to retrieve your authentication session.");
   }
 
   const token = data.session?.access_token;
@@ -44,8 +42,7 @@ async function getAccessToken() {
 }
 
 async function parseResponse(response) {
-  const contentType =
-    response.headers.get("content-type") || "";
+  const contentType = response.headers.get("content-type") || "";
 
   if (response.status === 204) return null;
 
@@ -136,9 +133,7 @@ export async function apiRequest(
     if (err instanceof ApiError) throw err;
 
     if (err.name === "AbortError") {
-      throw new ApiError(
-        "The request timed out. Please try again."
-      );
+      throw new ApiError("The request timed out. Please try again.");
     }
 
     throw new ApiError(
@@ -162,9 +157,7 @@ export async function getMyWorkspace() {
 // ==========================================
 
 export async function getRooms(hotelId) {
-  if (!hotelId) {
-    throw new ApiError("Hotel ID is required.");
-  }
+  if (!hotelId) throw new ApiError("Hotel ID is required.");
 
   return apiRequest(
     `/api/rooms?hotel_id=${encodeURIComponent(hotelId)}`
@@ -179,30 +172,20 @@ export async function createRoom(roomData) {
 }
 
 export async function updateRoom(roomId, roomData) {
-  if (!roomId) {
-    throw new ApiError("Room ID is required.");
-  }
+  if (!roomId) throw new ApiError("Room ID is required.");
 
-  return apiRequest(
-    `/api/rooms/${encodeURIComponent(roomId)}`,
-    {
-      method: "PATCH",
-      body: roomData
-    }
-  );
+  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}`, {
+    method: "PATCH",
+    body: roomData
+  });
 }
 
 export async function deleteRoom(roomId) {
-  if (!roomId) {
-    throw new ApiError("Room ID is required.");
-  }
+  if (!roomId) throw new ApiError("Room ID is required.");
 
-  return apiRequest(
-    `/api/rooms/${encodeURIComponent(roomId)}`,
-    {
-      method: "DELETE"
-    }
-  );
+  return apiRequest(`/api/rooms/${encodeURIComponent(roomId)}`, {
+    method: "DELETE"
+  });
 }
 
 // ==========================================
@@ -210,9 +193,7 @@ export async function deleteRoom(roomId) {
 // ==========================================
 
 export async function getRoomCategories(hotelId) {
-  if (!hotelId) {
-    throw new ApiError("Hotel ID is required.");
-  }
+  if (!hotelId) throw new ApiError("Hotel ID is required.");
 
   return apiRequest(
     `/api/room-categories?hotel_id=${encodeURIComponent(hotelId)}`
@@ -226,10 +207,7 @@ export async function createRoomCategory(categoryData) {
   });
 }
 
-export async function updateRoomCategory(
-  categoryId,
-  categoryData
-) {
+export async function updateRoomCategory(categoryId, categoryData) {
   if (!categoryId) {
     throw new ApiError("Room category ID is required.");
   }
@@ -261,9 +239,7 @@ export async function deleteRoomCategory(categoryId) {
 // ==========================================
 
 export async function getHotelStaff(hotelId) {
-  if (!hotelId) {
-    throw new ApiError("Hotel ID is required.");
-  }
+  if (!hotelId) throw new ApiError("Hotel ID is required.");
 
   return apiRequest(
     `/api/staff?hotel_id=${encodeURIComponent(hotelId)}`
@@ -285,18 +261,13 @@ export async function inviteHotelStaff(staffData) {
     role
   } = staffData;
 
-  if (!hotel_id) {
-    throw new ApiError("Hotel ID is required.");
-  }
-
+  if (!hotel_id) throw new ApiError("Hotel ID is required.");
   if (!full_name?.trim()) {
     throw new ApiError("Employee full name is required.");
   }
-
   if (!email?.trim()) {
     throw new ApiError("Employee email address is required.");
   }
-
   if (!role) {
     throw new ApiError("Employee access role is required.");
   }
@@ -317,7 +288,8 @@ export async function inviteHotelStaff(staffData) {
 
 export async function updateHotelStaff(
   membershipId,
-  staffData
+  staffData,
+  hotelId
 ) {
   if (!membershipId) {
     throw new ApiError("Staff membership ID is required.");
@@ -327,18 +299,30 @@ export async function updateHotelStaff(
     throw new ApiError("Staff update information is required.");
   }
 
+  const resolvedHotelId = hotelId || staffData.hotel_id;
+
+  if (!resolvedHotelId) {
+    throw new ApiError("Hotel ID is required for staff updates.");
+  }
+
+  const { hotel_id: ignoredHotelId, ...updates } = staffData;
+
   return apiRequest(
     `/api/staff/${encodeURIComponent(membershipId)}`,
     {
       method: "PATCH",
-      body: staffData
+      body: {
+        ...updates,
+        hotel_id: resolvedHotelId
+      }
     }
   );
 }
 
 export async function revokeHotelStaff(
   membershipId,
-  reason
+  reason,
+  hotelId
 ) {
   if (!membershipId) {
     throw new ApiError("Staff membership ID is required.");
@@ -350,11 +334,16 @@ export async function revokeHotelStaff(
     );
   }
 
+  if (!hotelId) {
+    throw new ApiError("Hotel ID is required for staff revocation.");
+  }
+
   return apiRequest(
     `/api/staff/${encodeURIComponent(membershipId)}`,
     {
       method: "DELETE",
       body: {
+        hotel_id: hotelId,
         reason: reason.trim()
       }
     }
@@ -389,8 +378,6 @@ export async function checkApiHealth() {
   } catch (err) {
     if (err instanceof ApiError) throw err;
 
-    throw new ApiError(
-      "HOSPIQ backend health check failed."
-    );
+    throw new ApiError("HOSPIQ backend health check failed.");
   }
 }
