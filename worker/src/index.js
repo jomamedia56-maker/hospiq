@@ -274,6 +274,100 @@ function getLicenseState(hotel) {
   };
 }
 
+
+// =====================================================
+// HOSPIQ TRANSACTIONAL EMAILS (RESEND)
+// =====================================================
+
+function escapeEmailHtml(value) {
+  return String(value ?? "").replace(/[&<>\"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '\"': "&quot;", "'": "&#39;"
+  })[char]);
+}
+
+function hospiqEmailLayout({ name, preheader, heading, message, details = "" }) {
+  const safeName = escapeEmailHtml(name || "there");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+  <body style="margin:0;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#17243a">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0">${escapeEmailHtml(preheader || heading)}</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f3f6fb;padding:32px 12px"><tr><td align="center">
+      <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#fff;border-radius:18px;overflow:hidden">
+        <tr><td style="background:#071426;padding:28px 36px;border-bottom:4px solid #FFD524"><div style="font-size:27px;font-weight:800;letter-spacing:1px;color:#fff">HOSPIQ<span style="color:#FFD524">.</span></div><div style="font-size:12px;color:#c8d4e8;margin-top:7px">EVERY STAY. EVERY DETAIL. UNDER CONTROL.</div></td></tr>
+        <tr><td style="padding:38px 36px 30px"><div style="font-size:13px;font-weight:700;letter-spacing:1px;color:#003BFF;text-transform:uppercase">HOSPIQ WORKSPACE UPDATE</div>
+          <h1 style="font-size:25px;line-height:1.3;color:#071426;margin:14px 0 18px">${escapeEmailHtml(heading)}</h1>
+          <p style="font-size:15px;line-height:1.8;margin:0 0 14px">Hello ${safeName},</p>
+          <div style="font-size:15px;line-height:1.8;color:#46546a">${message}</div>
+          ${details ? `<div style="margin-top:22px;padding:18px 20px;background:#f3f6fb;border-left:4px solid #FFD524;border-radius:8px;font-size:14px;line-height:1.8;color:#25344b">${details}</div>` : ""}
+          <p style="font-size:13px;line-height:1.7;color:#718096;margin:28px 0 0">If you need assistance, contact the HOSPIQ support team on WhatsApp: +234 911 282 5112.</p>
+        </td></tr>
+        <tr><td style="background:#071426;padding:22px 36px;text-align:center;color:#d4deed;font-size:12px;line-height:1.9">
+          <strong style="color:#fff">Powered by JOMA'S MEDIA</strong><br>Developed by JOMA'S MEDIA<br><span style="color:#91a2bc">© ${new Date().getUTCFullYear()} HOSPIQ. All rights reserved.</span>
+        </td></tr>
+      </table>
+    </td></tr></table>
+  </body></html>`;
+}
+
+async function sendHospiqEmail(env, { to, name, subject, heading, message, details, preheader }) {
+  if (!env.RESEND_API_KEY || !env.RESEND_FROM_EMAIL || !to) {
+    console.warn("HOSPIQ email skipped: configure RESEND_API_KEY and RESEND_FROM_EMAIL.");
+    return { sent: false, skipped: true };
+  }
+
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        from: env.RESEND_FROM_EMAIL,
+        to: [to],
+        subject,
+        html: hospiqEmailLayout({ name, preheader, heading, message, details })
+      })
+    });
+    if (!response.ok) {
+      const error = await response.text();
+      console.error("Resend delivery failed:", response.status, error.slice(0, 500));
+      return { sent: false };
+    }
+    const result = await response.json().catch(() => ({}));
+    return { sent: true, id: result.id || null };
+  } catch (error) {
+    console.error("HOSPIQ email request failed:", error?.message || "Unknown error");
+    return { sent: false };
+  }
+}
+
+async function getHotelOwnerContact(env, hotelId) {
+  try {
+    const query = new URLSearchParams({
+      hotel_id: `eq.${hotelId}`, role: "eq.owner", status: "eq.active", select: "user_id", limit: "1"
+    });
+    const memberships = await supabaseAdminRequest(env, `hotel_memberships?${query}`);
+    const ownerId = memberships?.[0]?.user_id;
+    if (!ownerId) return null;
+    const response = await fetch(`${getSupabaseUrl(env)}/auth/v1/admin/users/${ownerId}`, {
+      headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` }
+    });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const owner = payload.user || payload;
+    return { email: owner.email || "", name: owner.user_metadata?.full_name || owner.raw_user_meta_data?.full_name || "Hotel Owner" };
+  } catch (error) {
+    console.error("Unable to retrieve hotel owner email:", error?.message || "Unknown error");
+    return null;
+  }
+}
+
+async function emailHotelOwner(env, hotelId, email) {
+  const owner = await getHotelOwnerContact(env, hotelId);
+  if (!owner?.email) return { sent: false, skipped: true };
+  return sendHospiqEmail(env, { ...email, to: owner.email, name: owner.name });
+}
+
 // =====================================================
 // USER WORKSPACES
 // =====================================================
@@ -1403,6 +1497,16 @@ async function inviteHotelStaff(request, env, cors, user) {
     }, 500, cors);
   }
 
+  await sendHospiqEmail(env, {
+    to: email,
+    name: fullName,
+    subject: `Welcome to ${access.hotel.hotel_name} on HOSPIQ`,
+    preheader: "Your hotel workspace account has been prepared.",
+    heading: "Your HOSPIQ team access is ready",
+    message: `Your account has been added to <strong>${escapeEmailHtml(access.hotel.hotel_name)}</strong> as a <strong>${escapeEmailHtml(role)}</strong>. A separate secure invitation email has been sent to help you complete your account setup.`,
+    details: `<strong>Workspace:</strong> ${escapeEmailHtml(access.hotel.hotel_name)}<br><strong>Role:</strong> ${escapeEmailHtml(role)}<br><strong>Department:</strong> ${escapeEmailHtml(department)}<br><strong>Job title:</strong> ${escapeEmailHtml(jobTitle)}`
+  });
+
   return json({
     success: true,
     message: "Employee invitation sent successfully.",
@@ -1783,6 +1887,14 @@ async function submitLicensePayment(request, env, cors) {
   const whatsappUrl =
     `https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(message)}`;
 
+  await emailHotelOwner(env, hotelId, {
+    subject: "HOSPIQ Licence Payment Received | Verification Pending",
+    preheader: "Your transfer details have been submitted successfully.",
+    heading: "Your payment submission is received",
+    message: "We have received your HOSPIQ licence payment submission. Your licence remains pending until JOMA'S MEDIA independently confirms the actual bank credit. Submitting a transfer reference does not automatically activate the licence.",
+    details: `<strong>Hotel:</strong> ${escapeEmailHtml(hotel.hotel_name)}<br><strong>Payment reference:</strong> ${escapeEmailHtml(payment.payment_reference)}<br><strong>Transfer reference:</strong> ${escapeEmailHtml(payment.transfer_reference)}<br><strong>Amount:</strong> ₦100,000<br><strong>Status:</strong> Pending verification`
+  });
+
   return json({
     success: true,
     message: "Payment submission received. Your licence is awaiting verification.",
@@ -2035,6 +2147,18 @@ async function verifyLicensePayment(request, env, cors) {
     }, 409, cors);
   }
 
+  const verifiedHotelRows = await supabaseAdminRequest(
+    env, `hotels?id=eq.${payment.hotel_id}&select=id,hotel_name,license_status`
+  );
+  const verifiedHotelName = verifiedHotelRows?.[0]?.hotel_name || "your hotel";
+  await emailHotelOwner(env, payment.hotel_id, {
+    subject: "HOSPIQ Licence Activated | Payment Verified",
+    preheader: "Your HOSPIQ licence is now active.",
+    heading: "Your HOSPIQ licence is active",
+    message: `JOMA'S MEDIA has independently verified your licence payment. Your <strong>${escapeEmailHtml(verifiedHotelName)}</strong> workspace licence is now active, and operational access is enabled.`,
+    details: `<strong>Payment reference:</strong> ${escapeEmailHtml(updated[0].payment_reference)}<br><strong>Amount verified:</strong> ₦100,000<br><strong>Verified at:</strong> ${escapeEmailHtml(updated[0].verified_at || new Date().toISOString())}<br><strong>Licence status:</strong> Active`
+  });
+
   return json({
     success: true,
     message: "Payment verified. The hotel licence has been activated.",
@@ -2070,6 +2194,14 @@ async function rejectLicensePayment(request, env, cors) {
     }, 400, cors);
   }
 
+  const paymentRows = await supabaseAdminRequest(
+    env, `hotel_license_payments?id=eq.${paymentId}&status=eq.pending&select=id,hotel_id,payment_reference,transfer_reference,amount_ngn`
+  );
+  const rejectedPayment = paymentRows?.[0];
+  if (!rejectedPayment) {
+    return json({ error: "Pending payment not found or already processed." }, 409, cors);
+  }
+
   const updated = await supabaseAdminRequest(
     env,
     `hotel_license_payments?id=eq.${paymentId}&status=eq.pending`,
@@ -2090,6 +2222,14 @@ async function rejectLicensePayment(request, env, cors) {
       error: "Pending payment not found or already processed."
     }, 409, cors);
   }
+
+  await emailHotelOwner(env, rejectedPayment.hotel_id, {
+    subject: "HOSPIQ Licence Payment Update | Action Required",
+    preheader: "There is an update to your licence payment submission.",
+    heading: "Your payment submission needs attention",
+    message: "We could not approve the submitted licence payment. Please review the reason below and contact JOMA'S MEDIA if you need clarification. Your licence has not been activated.",
+    details: `<strong>Payment reference:</strong> ${escapeEmailHtml(rejectedPayment.payment_reference)}<br><strong>Transfer reference:</strong> ${escapeEmailHtml(rejectedPayment.transfer_reference)}<br><strong>Amount:</strong> ₦100,000<br><strong>Reason:</strong> ${escapeEmailHtml(reason)}`
+  });
 
   return json({
     success: true,
@@ -2505,6 +2645,14 @@ async function createBooking(request, env, cors, user) {
     ? await getHotelRecord(env, "bookings", id, result.hotelId)
     : null;
 
+  await emailHotelOwner(env, result.hotelId, {
+    subject: "New Guest Booking Created | HOSPIQ",
+    preheader: "A new booking has been added to your hotel workspace.",
+    heading: "A new booking has been created",
+    message: "A new guest booking has been recorded in your HOSPIQ workspace.",
+    details: `<strong>Booking ID:</strong> ${escapeEmailHtml(id || "Created")}<br><strong>Check-in:</strong> ${escapeEmailHtml(checkInDate.toLocaleString("en-NG"))}<br><strong>Expected check-out:</strong> ${escapeEmailHtml(checkOutDate.toLocaleString("en-NG"))}<br><strong>Guests:</strong> ${guests}<br><strong>Nightly rate:</strong> ₦${rate.value.toLocaleString("en-NG")}`
+  });
+
   return json({
     success: true,
     message: "Booking created successfully.",
@@ -2611,6 +2759,14 @@ async function recordBookingPayment(request, env, cors, user) {
     ? await getHotelRecord(env, "payments", id, result.hotelId)
     : null;
 
+  await emailHotelOwner(env, result.hotelId, {
+    subject: "Hotel Payment Recorded | HOSPIQ",
+    preheader: "A payment entry has been recorded in your hotel workspace.",
+    heading: "A guest payment has been recorded",
+    message: "A payment entry has been recorded in your HOSPIQ workspace. Bank transfers and online payments remain pending verification until verified by an authorised manager.",
+    details: `<strong>Payment reference:</strong> ${escapeEmailHtml(reference)}<br><strong>Amount:</strong> ₦${amount.value.toLocaleString("en-NG")}<br><strong>Method:</strong> ${escapeEmailHtml(method.replaceAll("_", " "))}<br><strong>Status:</strong> ${escapeEmailHtml(payment?.verification_status || payment?.payment_status || "Recorded")}`
+  });
+
   return json({
     success: true,
     message: "Payment recorded. Bank transfers and online payments remain pending verification.",
@@ -2644,6 +2800,14 @@ async function verifyBookingPayment(request, env, cors, user, paymentId) {
   });
 
   const payment = await getHotelRecord(env, "payments", paymentId, result.hotelId);
+
+  await emailHotelOwner(env, result.hotelId, {
+    subject: "Guest Payment Verified | HOSPIQ",
+    preheader: "A guest payment has been verified.",
+    heading: "A guest payment is verified",
+    message: "An authorised manager has successfully verified a guest payment in your HOSPIQ workspace.",
+    details: `<strong>Payment ID:</strong> ${escapeEmailHtml(paymentId)}<br><strong>Amount:</strong> ₦${Number(payment?.amount || 0).toLocaleString("en-NG")}<br><strong>Reference:</strong> ${escapeEmailHtml(payment?.transaction_reference || "Not provided")}<br><strong>Status:</strong> Verified`
+  });
 
   return json({
     success: true,
