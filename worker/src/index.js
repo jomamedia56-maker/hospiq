@@ -3313,6 +3313,79 @@ async function updateRestaurantOrder(request, env, cors, user, orderId) {
   return json({ success: true, message: "Restaurant order updated.", order }, 200, cors);
 }
 
+async function createRestaurantOrder(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid restaurant order." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const guestName = cleanText(body.guest_name, 150);
+  const roomNumber = nullableText(body.room_number, 40);
+  const notes = nullableText(body.notes, 1000);
+
+  if (
+    !validTextField(guestName, 2, 150) ||
+    roomNumber === undefined ||
+    notes === undefined ||
+    !Array.isArray(body.items) ||
+    body.items.length < 1 ||
+    body.items.length > 50
+  ) {
+    return json({
+      error: "Enter a guest name and at least one valid order item."
+    }, 400, cors);
+  }
+
+  const items = [];
+
+  for (const entry of body.items) {
+    const menuItemId = cleanText(entry?.menu_item_id, 50);
+    const quantity = Number(entry?.quantity);
+
+    if (
+      !isValidUuid(menuItemId) ||
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 100
+    ) {
+      return json({
+        error: "One or more restaurant order items are invalid."
+      }, 400, cors);
+    }
+
+    items.push({
+      menu_item_id: menuItemId,
+      quantity
+    });
+  }
+
+  const created = await supabaseAdminRequest(
+    env,
+    "rpc/create_restaurant_order",
+    {
+      method: "POST",
+      body: {
+        p_hotel_id: result.hotelId,
+        p_guest_name: guestName,
+        p_room_number: roomNumber,
+        p_notes: notes,
+        p_items: items,
+        p_user_id: user.id
+      }
+    }
+  );
+
+  return json({
+    success: true,
+    message: "Restaurant order created.",
+    order: created
+  }, 201, cors);
+}
+
 // =====================================================
 // HOTEL SETTINGS
 // =====================================================
@@ -3830,6 +3903,15 @@ export default {
         if (menuMatch && method === "PATCH") {
           return await updateMenuItem(
             request, env, cors, auth.user, menuMatch[1]
+          );
+        }
+
+        if (
+          pathname === "/api/restaurant/orders" &&
+          method === "POST"
+        ) {
+          return await createRestaurantOrder(
+            request, env, cors, auth.user
           );
         }
 
