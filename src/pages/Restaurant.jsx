@@ -1,4 +1,3 @@
-```jsx
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   UtensilsCrossed, Plus, Search, ShoppingBag, Receipt, Clock,
@@ -12,9 +11,23 @@ import "./Restaurant.css";
 
 const categories = ["All", "Food", "Drinks", "Snacks", "Desserts", "Other"];
 const statuses = ["Pending", "Preparing", "Ready", "Served", "Cancelled"];
-const initialMenuForm = { name: "", category: "Food", price: "", description: "" };
-const initialOrderForm = { guestName: "", roomNumber: "", notes: "" };
-const money = (amount) => `₦${Number(amount || 0).toLocaleString("en-NG")}`;
+
+const initialMenuForm = {
+  name: "",
+  category: "Food",
+  price: "",
+  description: ""
+};
+
+const initialOrderForm = {
+  guestName: "",
+  roomNumber: "",
+  notes: ""
+};
+
+const money = (amount) =>
+  "\u20A6" + Number(amount || 0).toLocaleString("en-NG");
+
 const dateLabel = (value) =>
   value
     ? new Date(value).toLocaleString("en-NG", {
@@ -27,6 +40,7 @@ function getHotelId(response) {
   const workspaces = response?.workspaces || [];
   const workspace = workspaces.length === 1 ? workspaces[0] : null;
   const hotel = workspace?.hotel || response?.hotel || {};
+
   return hotel.id || workspace?.hotel_id || workspace?.id || "";
 }
 
@@ -100,6 +114,7 @@ export default function Restaurant() {
       );
 
       const mapped = mapRestaurantData(result);
+
       setMenu(mapped.menu);
       setOrders(mapped.orders);
     } catch (err) {
@@ -114,14 +129,25 @@ export default function Restaurant() {
   }, [loadRestaurant]);
 
   const summary = useMemo(() => {
-    const paid = orders.filter((order) => order.paymentStatus === "Paid");
+    const paid = orders.filter(
+      (order) => order.paymentStatus === "Paid"
+    );
 
     return {
       total: orders.length,
-      pending: orders.filter((order) => order.status === "Pending").length,
-      preparing: orders.filter((order) => order.status === "Preparing").length,
-      served: orders.filter((order) => order.status === "Served").length,
-      revenue: paid.reduce((sum, order) => sum + order.total, 0)
+      pending: orders.filter(
+        (order) => order.status === "Pending"
+      ).length,
+      preparing: orders.filter(
+        (order) => order.status === "Preparing"
+      ).length,
+      served: orders.filter(
+        (order) => order.status === "Served"
+      ).length,
+      revenue: paid.reduce(
+        (sum, order) => sum + order.total,
+        0
+      )
     };
   }, [orders]);
 
@@ -135,11 +161,14 @@ export default function Restaurant() {
     const query = search.toLowerCase();
 
     const matches =
-      order.orderNumber.toLowerCase().includes(query) ||
+      String(order.orderNumber).toLowerCase().includes(query) ||
       order.guestName.toLowerCase().includes(query) ||
       order.roomNumber.toLowerCase().includes(query);
 
-    return matches && (statusFilter === "All" || order.status === statusFilter);
+    return (
+      matches &&
+      (statusFilter === "All" || order.status === statusFilter)
+    );
   });
 
   const cartTotal = cart.reduce(
@@ -154,7 +183,11 @@ export default function Restaurant() {
 
     const price = Number(menuForm.price);
 
-    if (!menuForm.name.trim() || !Number.isFinite(price) || price <= 0) {
+    if (
+      !menuForm.name.trim() ||
+      !Number.isFinite(price) ||
+      price <= 0
+    ) {
       showNotice("Enter a menu item name and a valid price.");
       return;
     }
@@ -176,7 +209,9 @@ export default function Restaurant() {
 
       setMenuForm(initialMenuForm);
       setMenuModal(false);
+
       await loadRestaurant();
+
       showNotice("Menu item saved successfully.");
     } catch (err) {
       showNotice(err.message || "Unable to save menu item.");
@@ -222,7 +257,9 @@ export default function Restaurant() {
 
   const addToCart = (item) =>
     setCart((previous) => {
-      const found = previous.find((entry) => entry.id === item.id);
+      const found = previous.find(
+        (entry) => entry.id === item.id
+      );
 
       return found
         ? previous.map((entry) =>
@@ -297,11 +334,15 @@ export default function Restaurant() {
         `/api/restaurant/orders/${encodeURIComponent(id)}`,
         {
           method: "PATCH",
-          body: { hotel_id: hotelId, status }
+          body: {
+            hotel_id: hotelId,
+            status
+          }
         }
       );
 
       await loadRestaurant();
+
       showNotice(`Order marked ${status.toLowerCase()}.`);
     } catch (err) {
       showNotice(err.message || "Unable to update order.");
@@ -311,7 +352,7 @@ export default function Restaurant() {
   const markPaid = async (order) => {
     if (
       !window.confirm(
-        `Confirm that ₦${order.total.toLocaleString("en-NG")} has actually been received for ${order.orderNumber}?`
+        `Confirm that ${money(order.total)} has actually been received for ${order.orderNumber}?`
       )
     ) {
       return;
@@ -331,6 +372,7 @@ export default function Restaurant() {
       );
 
       await loadRestaurant();
+
       showNotice("Payment recorded successfully.");
     } catch (err) {
       showNotice(err.message || "Unable to record payment.");
@@ -340,7 +382,9 @@ export default function Restaurant() {
   if (workspaceLoading) {
     return (
       <div className="restaurant-page">
-        <div className="restaurant-state">Loading hotel workspace…</div>
+        <div className="restaurant-state">
+          Loading hotel workspace…
+        </div>
       </div>
     );
   }
@@ -351,8 +395,8 @@ export default function Restaurant() {
         <div className="restaurant-state">
           <h2>Hotel workspace required</h2>
           <p>
-            Select or finish setting up a hotel workspace before managing
-            restaurant operations.
+            Select or finish setting up a hotel workspace before
+            managing restaurant operations.
           </p>
         </div>
       </div>
@@ -363,8 +407,8 @@ export default function Restaurant() {
     <div className="restaurant-page">
       <div className="restaurant-marquee">
         <span>
-          HOSPIQ RESTAURANT & POS • MANAGE ORDERS • SERVE GUESTS • TRACK
-          RESTAURANT SALES • HOTEL DINING MANAGEMENT •
+          HOSPIQ RESTAURANT & POS • MANAGE ORDERS • SERVE GUESTS •
+          TRACK RESTAURANT SALES • HOTEL DINING MANAGEMENT •
         </span>
       </div>
 
@@ -375,10 +419,15 @@ export default function Restaurant() {
       >
         <div>
           <div className="restaurant-eyebrow">
-            <UtensilsCrossed size={15} /> FOOD & BEVERAGE OPERATIONS
+            <UtensilsCrossed size={15} />
+            FOOD & BEVERAGE OPERATIONS
           </div>
+
           <h1>Restaurant & POS</h1>
-          <p>Manage restaurant orders, menu items and guest payments.</p>
+
+          <p>
+            Manage restaurant orders, menu items and guest payments.
+          </p>
         </div>
 
         <div className="restaurant-header-actions">
@@ -387,7 +436,8 @@ export default function Restaurant() {
             onClick={loadRestaurant}
             disabled={loading}
           >
-            <RefreshCw size={16} /> Refresh
+            <RefreshCw size={16} />
+            Refresh
           </button>
 
           <button
@@ -397,7 +447,8 @@ export default function Restaurant() {
               setOrderModal(true);
             }}
           >
-            <Plus size={18} /> Create New Order
+            <Plus size={18} />
+            Create New Order
           </button>
         </div>
       </motion.div>
@@ -417,6 +468,7 @@ export default function Restaurant() {
           value={summary.total}
           hint="Saved restaurant orders"
         />
+
         <Stat
           icon={<Clock size={21} />}
           tone="orange"
@@ -424,6 +476,7 @@ export default function Restaurant() {
           value={summary.pending}
           hint="Awaiting preparation"
         />
+
         <Stat
           icon={<ChefHat size={21} />}
           tone="purple"
@@ -431,6 +484,7 @@ export default function Restaurant() {
           value={summary.preparing}
           hint="Kitchen in progress"
         />
+
         <Stat
           icon={<Banknote size={21} />}
           tone="green"
@@ -466,12 +520,14 @@ export default function Restaurant() {
               <h3>Restaurant Orders</h3>
               <p>Track guest orders and kitchen progress.</p>
             </div>
+
             <span>{filteredOrders.length} Orders</span>
           </div>
 
           <div className="restaurant-toolbar">
             <div className="restaurant-search">
               <Search size={17} />
+
               <input
                 placeholder="Search order, guest or room…"
                 value={search}
@@ -481,11 +537,13 @@ export default function Restaurant() {
 
             <div className="restaurant-filter">
               <Filter size={15} />
+
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
                 <option>All</option>
+
                 {statuses.map((status) => (
                   <option key={status}>{status}</option>
                 ))}
@@ -494,7 +552,9 @@ export default function Restaurant() {
           </div>
 
           {loading ? (
-            <div className="restaurant-state">Loading orders…</div>
+            <div className="restaurant-state">
+              Loading orders…
+            </div>
           ) : filteredOrders.length === 0 ? (
             <Empty
               icon={<ShoppingBag size={30} />}
@@ -516,16 +576,20 @@ export default function Restaurant() {
                       <span className="restaurant-order-number">
                         {order.orderNumber}
                       </span>
+
                       <h4>{order.guestName}</h4>
+
                       <small>
                         {order.roomNumber
                           ? `Room ${order.roomNumber}`
                           : "Walk-in"}
+
                         {order.createdAt
                           ? ` • ${dateLabel(order.createdAt)}`
                           : ""}
                       </small>
                     </div>
+
                     <strong>{money(order.total)}</strong>
                   </div>
 
@@ -555,6 +619,7 @@ export default function Restaurant() {
                         className={`restaurant-payment-status ${order.paymentStatus.toLowerCase()}`}
                       >
                         {order.paymentStatus}
+
                         {order.paymentMethod
                           ? ` · ${order.paymentMethod}`
                           : ""}
@@ -578,7 +643,9 @@ export default function Restaurant() {
                         <>
                           <select
                             value={paymentMethod}
-                            onChange={(e) => setPaymentMethod(e.target.value)}
+                            onChange={(e) =>
+                              setPaymentMethod(e.target.value)
+                            }
                             aria-label="Payment method"
                           >
                             <option>Cash</option>
@@ -613,13 +680,15 @@ export default function Restaurant() {
               className="restaurant-primary-btn"
               onClick={() => setMenuModal(true)}
             >
-              <Plus size={17} /> Add Menu Item
+              <Plus size={17} />
+              Add Menu Item
             </button>
           </div>
 
           <div className="restaurant-toolbar">
             <div className="restaurant-search">
               <Search size={17} />
+
               <input
                 placeholder="Search menu items…"
                 value={search}
@@ -629,6 +698,7 @@ export default function Restaurant() {
 
             <div className="restaurant-filter">
               <Filter size={15} />
+
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
@@ -641,7 +711,9 @@ export default function Restaurant() {
           </div>
 
           {loading ? (
-            <div className="restaurant-state">Loading menu…</div>
+            <div className="restaurant-state">
+              Loading menu…
+            </div>
           ) : filteredMenu.length === 0 ? (
             <Empty
               icon={<Coffee size={30} />}
@@ -673,15 +745,22 @@ export default function Restaurant() {
                       {item.category} ·{" "}
                       {item.available ? "Available" : "Unavailable"}
                     </span>
+
                     <h4>{item.name}</h4>
-                    <p>{item.description || "No description provided."}</p>
+
+                    <p>
+                      {item.description || "No description provided."}
+                    </p>
+
                     <strong>{money(item.price)}</strong>
                   </div>
 
                   <button
                     className="restaurant-delete-btn"
                     title={
-                      item.available ? "Mark unavailable" : "Make available"
+                      item.available
+                        ? "Mark unavailable"
+                        : "Make available"
                     }
                     onClick={() => toggleMenuAvailability(item)}
                   >
@@ -697,25 +776,29 @@ export default function Restaurant() {
       <div className="restaurant-bottom-grid">
         <div className="restaurant-info-card">
           <ChefHat size={22} />
+
           <div>
             <h3>Kitchen Order Queue</h3>
             <p>
-              Orders update in real time when staff change their preparation
-              status.
+              Orders update in real time when staff change their
+              preparation status.
             </p>
           </div>
+
           <span>CONNECTED</span>
         </div>
 
         <div className="restaurant-info-card">
           <Receipt size={22} />
+
           <div>
             <h3>Sales & Payment Records</h3>
             <p>
-              Revenue totals include only orders with payment recorded as
-              received.
+              Revenue totals include only orders with payment recorded
+              as received.
             </p>
           </div>
+
           <span>CONNECTED</span>
         </div>
       </div>
@@ -751,8 +834,9 @@ export default function Restaurant() {
 
                 {menu.filter((item) => item.available).length === 0 ? (
                   <div className="restaurant-no-menu">
-                    No available menu items. Add menu items before creating an
-                    order.
+                    No available menu items. Add menu items before
+                    creating an order.
+
                     <button
                       type="button"
                       onClick={() => {
@@ -782,7 +866,8 @@ export default function Restaurant() {
                             type="button"
                             onClick={() => addToCart(item)}
                           >
-                            <Plus size={16} /> Add
+                            <Plus size={16} />
+                            Add
                           </button>
                         </div>
                       ))}
@@ -795,7 +880,10 @@ export default function Restaurant() {
                   <h4>Order Summary</h4>
 
                   {cart.map((item) => (
-                    <div key={item.id} className="restaurant-cart-item">
+                    <div
+                      key={item.id}
+                      className="restaurant-cart-item"
+                    >
                       <div>
                         <strong>{item.name}</strong>
                         <small>{money(item.price)} each</small>
@@ -891,7 +979,8 @@ export default function Restaurant() {
                     "Saving…"
                   ) : (
                     <>
-                      <Plus size={17} /> Create Order
+                      <Plus size={17} />
+                      Create Order
                     </>
                   )}
                 </button>
@@ -934,7 +1023,10 @@ export default function Restaurant() {
                       required
                       value={menuForm.name}
                       onChange={(e) =>
-                        setMenuForm({ ...menuForm, name: e.target.value })
+                        setMenuForm({
+                          ...menuForm,
+                          name: e.target.value
+                        })
                       }
                       placeholder="e.g. Jollof Rice"
                     />
@@ -945,7 +1037,10 @@ export default function Restaurant() {
                     <select
                       value={menuForm.category}
                       onChange={(e) =>
-                        setMenuForm({ ...menuForm, category: e.target.value })
+                        setMenuForm({
+                          ...menuForm,
+                          category: e.target.value
+                        })
                       }
                     >
                       {categories
@@ -957,7 +1052,7 @@ export default function Restaurant() {
                   </label>
 
                   <label>
-                    Price (₦) *
+                    Price ({"\u20A6"}) *
                     <input
                       required
                       type="number"
@@ -965,7 +1060,10 @@ export default function Restaurant() {
                       step="0.01"
                       value={menuForm.price}
                       onChange={(e) =>
-                        setMenuForm({ ...menuForm, price: e.target.value })
+                        setMenuForm({
+                          ...menuForm,
+                          price: e.target.value
+                        })
                       }
                       placeholder="0.00"
                     />
@@ -1004,7 +1102,8 @@ export default function Restaurant() {
                       "Saving…"
                     ) : (
                       <>
-                        <Plus size={17} /> Save Menu Item
+                        <Plus size={17} />
+                        Save Menu Item
                       </>
                     )}
                   </button>
@@ -1031,8 +1130,8 @@ export default function Restaurant() {
 
       <div className="restaurant-footer-note">
         <Clock size={14} />
-        Restaurant records are saved to your hotel workspace. Only confirmed
-        paid orders count toward paid revenue.
+        Restaurant records are saved to your hotel workspace. Only
+        confirmed paid orders count toward paid revenue.
       </div>
     </div>
   );
@@ -1041,7 +1140,10 @@ export default function Restaurant() {
 function Stat({ icon, tone, label, value, hint }) {
   return (
     <div className="restaurant-stat">
-      <div className={`restaurant-stat-icon ${tone}`}>{icon}</div>
+      <div className={`restaurant-stat-icon ${tone}`}>
+        {icon}
+      </div>
+
       <div>
         <span>{label}</span>
         <h2>{value}</h2>
@@ -1057,6 +1159,7 @@ function Empty({ icon, title, text, action, onAction }) {
       <div className="restaurant-empty-icon">{icon}</div>
       <h3>{title}</h3>
       <p>{text}</p>
+
       <button onClick={onAction}>
         <Plus size={16} />
         {action}
@@ -1072,6 +1175,7 @@ function ModalHeading({ eyebrow, title, onClose }) {
         <span>{eyebrow}</span>
         <h2>{title}</h2>
       </div>
+
       <button type="button" onClick={onClose}>
         <X size={20} />
       </button>
