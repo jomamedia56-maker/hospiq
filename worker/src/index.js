@@ -2357,6 +2357,22 @@ function requireModuleManager(access, cors, requireOperational = true) {
   return null;
 }
 
+function requireRestaurantOrderAccess(access, cors) {
+  if (!["owner", "manager", "receptionist"].includes(access?.membership?.role)) {
+    return json({
+      error: "Your hotel role is not authorised to manage restaurant orders."
+    }, 403, cors);
+  }
+
+  if (!requireOperationalAccess(access)) {
+    return json({
+      error: "Your hotel licence or free trial has expired. Renew your licence to make changes."
+    }, 403, cors);
+  }
+
+  return null;
+}
+
 function validTextField(value, min, max) {
   return typeof value === "string" &&
     value.trim().length >= min &&
@@ -3569,8 +3585,17 @@ async function updateRestaurantOrder(request, env, cors, user, orderId) {
   const result = await getModuleAccess(request, env, cors, user, body);
   if (result.error) return result.error;
 
-  const permissionError = requireModuleManager(result.access, cors);
+  const permissionError = requireRestaurantOrderAccess(result.access, cors);
   if (permissionError) return permissionError;
+
+  if (
+    result.access.membership.role === "receptionist" &&
+    Object.keys(body).some(key => !["hotel_id", "status", "payment_status", "payment_method"].includes(key))
+  ) {
+    return json({
+      error: "Receptionists can only update restaurant order status and record received payments."
+    }, 403, cors);
+  }
 
   const existing = await getHotelRecord(env, "restaurant_orders", orderId, result.hotelId);
   if (!existing) return json({ error: "Restaurant order not found." }, 404, cors);
@@ -3619,7 +3644,7 @@ async function createRestaurantOrder(request, env, cors, user) {
   const result = await getModuleAccess(request, env, cors, user, body);
   if (result.error) return result.error;
 
-  const permissionError = requireModuleManager(result.access, cors);
+  const permissionError = requireRestaurantOrderAccess(result.access, cors);
   if (permissionError) return permissionError;
 
   const guestName = cleanText(body.guest_name, 150);
