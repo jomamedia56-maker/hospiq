@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
@@ -8,7 +7,7 @@ import {
   ChevronDown, Plus, ArrowUpRight, Clock3, Building2, Wallet,
   Sparkles, ShieldCheck, AlertTriangle, RefreshCw, Hotel, Activity,
   CircleHelp, ClipboardList, Wrench, Utensils, Package,
-  UserCog, Shield, ConciergeBell, ReceiptText, BellRing
+  UserCog, Shield, ConciergeBell, BellRing
 } from "lucide-react";
 
 import { useAuth } from "../context/AuthContext";
@@ -28,6 +27,7 @@ import Rooms from "./Rooms";
 import Security from "./Security";
 import Settings from "./Settings";
 import Staff from "./Staff";
+import Expenses from "./Expenses";
 
 import "./Dashboard.css";
 
@@ -55,6 +55,7 @@ const navigationGroups = [
       { label: "Restaurant & POS", icon: Utensils },
       { label: "Inventory", icon: Package },
       { label: "Payments", icon: CreditCard },
+      { label: "Expenses", icon: Wallet },
       { label: "Reports & Analytics", icon: BarChart3 },
       { label: "Staff Management", icon: UserCog }
     ]
@@ -79,6 +80,7 @@ const pageComponents = {
   "Restaurant & POS": Restaurant,
   "Inventory": Inventory,
   "Payments": Payments,
+  "Expenses": Expenses,
   "Reports & Analytics": Reports,
   "Staff Management": Staff,
   "Notifications": Notifications,
