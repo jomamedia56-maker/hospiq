@@ -1606,7 +1606,7 @@ async function inviteHotelStaff(request, env, cors, user) {
     }, 403, cors);
   }
 
-  const redirectBase = (env.APP_URL || "https://hospiq.jomamedia.com.ng")
+  const redirectBase = (env.APP_URL || "https://hospiq.name.ng")
     .replace(/\/$/, "");
   const redirectUrl = `${redirectBase}/auth/callback?type=invite`;
   const inviteUrl = new URL(`${getSupabaseUrl(env)}/auth/v1/invite`);
@@ -1656,6 +1656,7 @@ async function inviteHotelStaff(request, env, cors, user) {
   }
 
   let membershipId = null;
+  let failedStage = "membership_creation";
 
   try {
     const rpcResult = await supabaseUserRpc(
@@ -1686,12 +1687,15 @@ async function inviteHotelStaff(request, env, cors, user) {
       throw new Error("Staff membership was not created.");
     }
 
+    failedStage = "staff_details_save";
+
+    // Upsert makes this step safe to retry if a details row already exists.
     await supabaseAdminRequest(
       env,
-      "hotel_staff_details",
+      "hotel_staff_details?on_conflict=membership_id",
       {
         method: "POST",
-        prefer: "return=minimal",
+        prefer: "resolution=merge-duplicates,return=minimal",
         body: {
           membership_id: membershipId,
           hotel_id: hotelId,
@@ -1702,29 +1706,24 @@ async function inviteHotelStaff(request, env, cors, user) {
       }
     );
   } catch (error) {
-    try {
-      await fetch(
-        `${getSupabaseUrl(env)}/auth/v1/admin/users/${invitedUserId}`,
-        {
-          method: "DELETE",
-          headers: {
-            apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-            Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`
-          }
-        }
-      );
-    } catch {
-      // Cleanup is best-effort; never expose service credentials or raw errors.
-    }
-
-    console.error("Staff membership creation failed:", {
+    // Do not delete the invited Auth user here. The membership RPC may already
+    // have committed, and deleting the user can leave broken/partial records.
+    console.error("Staff invitation setup failed:", {
+      stage: failedStage,
       name: error?.name || "Error",
       status: error?.status || null,
       code: error?.code || null
     });
 
     return json({
-      error: "The invitation was created but the employee could not be added to this hotel. Please retry or contact support."
+      error: failedStage === "staff_details_save"
+        ? "The employee account and hotel membership were created, but the staff profile could not be saved. The account has been kept safely; contact support to complete the profile."
+        : "The employee invitation was sent, but hotel membership creation failed. The account has been kept safely; contact support to complete the setup.",
+      diagnostic: {
+        stage: failedStage,
+        status: Number.isInteger(error?.status) ? error.status : null,
+        code: typeof error?.code === "string" ? error.code : null
+      }
     }, 500, cors);
   }
 
