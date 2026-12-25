@@ -369,6 +369,170 @@ async function emailHotelOwner(env, hotelId, email) {
 }
 
 // =====================================================
+// EMAIL AUTOMATION: DEDUPLICATED TRIAL NOTIFICATIONS
+// Requires migration 018_hospiq_email_automation.sql.
+// =====================================================
+
+async function sendHotelEmailOnce(env, hotelId, eventKey, email) {
+  if (!isValidUuid(hotelId) || !eventKey || eventKey.length > 80) {
+    return { sent: false, skipped: true };
+  }
+
+  let event;
+  try {
+    event = await supabaseAdminRequest(env, "hotel_email_events", {
+      method: "POST",
+      prefer: "return=representation",
+      body: {
+        hotel_id: hotelId,
+        event_key: eventKey,
+        delivery_status: "sending"
+      }
+    });
+  } catch (error) {
+    if (error instanceof SupabaseError && error.code === "23505") {
+      return { sent: false, duplicate: true };
+    }
+    throw error;
+  }
+
+  const eventId = event?.[0]?.id;
+  if (!eventId) return { sent: false, skipped: true };
+
+  const delivery = await emailHotelOwner(env, hotelId, email);
+  if (!delivery.sent) {
+    try {
+      await supabaseAdminRequest(
+        env,
+        `hotel_email_events?id=eq.${eventId}`,
+        { method: "DELETE" }
+      );
+    } catch (cleanupError) {
+      console.error("Unable to release failed email event:", cleanupError?.message || "Unknown error");
+    }
+    return delivery;
+  }
+
+  await supabaseAdminRequest(
+    env,
+    `hotel_email_events?id=eq.${eventId}`,
+    {
+      method: "PATCH",
+      prefer: "return=minimal",
+      body: {
+        delivery_status: "sent",
+        provider_message_id: delivery.id || null,
+        sent_at: new Date().toISOString()
+      }
+    }
+  );
+
+  return delivery;
+}
+
+function formatEmailDate(value) {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" })
+    : "Not available";
+}
+
+async function runHospiqEmailAutomation(env) {
+  if (!env.RESEND_API_KEY || !env.RESEND_FROM_EMAIL) {
+    console.warn("HOSPIQ email automation skipped: Resend environment variables are missing.");
+    return { processed: 0, sent: 0, skipped: true };
+  }
+
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const staleBefore = new Date(now - 30 * 60 * 1000).toISOString();
+
+  // Release abandoned reservations from a previous interrupted delivery attempt.
+  try {
+    await supabaseAdminRequest(
+      env,
+      `hotel_email_events?delivery_status=eq.sending&created_at=lt.${encodeURIComponent(staleBefore)}`,
+      { method: "DELETE" }
+    );
+  } catch (error) {
+    console.error("Email event cleanup failed:", error?.message || "Unknown error");
+  }
+
+  const query = new URLSearchParams({
+    license_status: "eq.trialing",
+    select: "id,hotel_name,license_status,trial_started_at,trial_ends_at,license_amount_ngn",
+    trial_ends_at: "not.is.null",
+    order: "trial_ends_at.asc",
+    limit: "1000"
+  });
+  const hotels = await supabaseAdminRequest(env, `hotels?${query}`);
+  let processed = 0;
+  let sent = 0;
+
+  for (const hotel of Array.isArray(hotels) ? hotels : []) {
+    const start = hotel.trial_started_at ? new Date(hotel.trial_started_at).getTime() : NaN;
+    const end = hotel.trial_ends_at ? new Date(hotel.trial_ends_at).getTime() : NaN;
+    if (!Number.isFinite(end)) continue;
+
+    const hotelName = escapeEmailHtml(hotel.hotel_name || "your hotel");
+    const amount = Number(hotel.license_amount_ngn || LICENSE_FEE).toLocaleString("en-NG");
+    const appUrl = (env.APP_URL || "https://hospiq.jomamedia.com.ng").replace(/\/$/, "");
+    const paymentLink = `${appUrl}/dashboard`;
+
+    const deliver = async (key, email) => {
+      processed += 1;
+      const result = await sendHotelEmailOnce(env, hotel.id, key, email);
+      if (result.sent) sent += 1;
+    };
+
+    // Trial-start email: sent by the first scheduled run within 24 hours of start.
+    if (Number.isFinite(start) && now >= start && now - start <= 24 * 60 * 60 * 1000) {
+      await deliver(`trial_started:${start}`, {
+        subject: `Your 7-Day HOSPIQ Trial Has Started | ${hotel.hotel_name}`,
+        preheader: "Your hotel workspace is ready for its seven-day trial.",
+        heading: "Your 7-day free trial has started",
+        message: `Your <strong>${hotelName}</strong> workspace is now on the HOSPIQ free trial. You can use the operational features during the trial period. We recommend setting up your rooms, team and hotel details early.`,
+        details: `<strong>Trial started:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_started_at))}<br><strong>Trial ends:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>After the trial:</strong> One-time activation fee of ₦${amount} per hotel workspace. No recurring subscription fee. <br><strong>Workspace:</strong> ${hotelName}`
+      });
+    }
+
+    const remaining = end - now;
+    if (remaining > 0 && remaining <= 3 * 86400000 && remaining > 2 * 86400000) {
+      await deliver(`trial_3day:${end}`, {
+        subject: `HOSPIQ Trial Reminder | 3 Days Remaining`,
+        preheader: "Your HOSPIQ free trial ends in about three days.",
+        heading: "Your free trial ends in 3 days",
+        message: `This is a friendly reminder that the free trial for <strong>${hotelName}</strong> is approaching its end. Your workspace remains fully operational during the trial.`,
+        details: `<strong>Trial ends:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>One-time activation fee:</strong> ₦${amount}<br><strong>Next step:</strong> Open your workspace to review the licence payment instructions. <a href="${escapeEmailHtml(paymentLink)}" style="color:#003BFF;font-weight:700">Open HOSPIQ</a>`
+      });
+    }
+
+    if (remaining > 0 && remaining <= 86400000) {
+      await deliver(`trial_1day:${end}`, {
+        subject: `Action Required: HOSPIQ Trial Ends Tomorrow`,
+        preheader: "Your HOSPIQ free trial is nearing its end.",
+        heading: "Your free trial ends tomorrow",
+        message: `The free trial for <strong>${hotelName}</strong> is scheduled to end within the next 24 hours. To avoid interruption to daily hotel operations, please arrange the one-time workspace activation payment.`,
+        details: `<strong>Trial ends:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>Activation fee:</strong> ₦${amount}<br><strong>Payment:</strong> OPay · 6100337072 · JOMAS MEDIA<br><strong>Important:</strong> Your licence remains pending until JOMA'S MEDIA independently verifies the bank credit. <a href="${escapeEmailHtml(paymentLink)}" style="color:#003BFF;font-weight:700">Open HOSPIQ</a>`
+      });
+    }
+
+    if (remaining <= 0) {
+      await deliver(`trial_expired:${end}`, {
+        subject: `HOSPIQ Trial Ended | Licence Activation Required`,
+        preheader: "Your HOSPIQ trial has ended. Your records remain available.",
+        heading: "Your free trial has ended",
+        message: `The 7-day free trial for <strong>${hotelName}</strong> has ended. Operational actions are now restricted until the hotel workspace licence is activated. Your existing records remain available in read-only mode; they have not been deleted.`,
+        details: `<strong>Trial ended:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>One-time activation fee:</strong> ₦${amount}<br><strong>Transfer details:</strong> OPay · 6100337072 · JOMAS MEDIA<br><strong>Verification:</strong> Activation occurs only after JOMA'S MEDIA independently confirms the bank credit. <a href="${escapeEmailHtml(paymentLink)}" style="color:#003BFF;font-weight:700">Open HOSPIQ to submit payment details</a>`
+      });
+    }
+  }
+
+  console.log("HOSPIQ email automation completed:", { processed, sent, at: nowIso });
+  return { processed, sent, skipped: false };
+}
+
+// =====================================================
 // USER WORKSPACES
 // =====================================================
 
@@ -2704,6 +2868,16 @@ async function bookingTransition(request, env, cors, user, bookingId, action) {
 
   const booking = await getHotelRecord(env, "bookings", bookingId, result.hotelId);
 
+  await emailHotelOwner(env, result.hotelId, {
+    subject: action === "check-in" ? "Guest Checked In | HOSPIQ" : "Guest Checked Out | HOSPIQ",
+    preheader: action === "check-in" ? "A guest has checked into your hotel." : "A guest has checked out of your hotel.",
+    heading: action === "check-in" ? "Guest check-in completed" : "Guest check-out completed",
+    message: action === "check-in"
+      ? "A guest check-in has been completed in your HOSPIQ workspace."
+      : "A guest check-out has been completed in your HOSPIQ workspace.",
+    details: `<strong>Booking ID:</strong> ${escapeEmailHtml(bookingId)}<br><strong>Guest:</strong> ${escapeEmailHtml(booking?.guest_name || booking?.guest?.full_name || "See booking record")}<br><strong>Room:</strong> ${escapeEmailHtml(booking?.room_number || booking?.room?.room_number || "See booking record")}<br><strong>Action:</strong> ${action === "check-in" ? "Checked in" : "Checked out"}`
+  });
+
   return json({
     success: true,
     message: action === "check-in"
@@ -4778,5 +4952,9 @@ export default {
         error: "An unexpected backend error occurred. Please try again."
       }, 500, cors);
     }
+  },
+
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(runHospiqEmailAutomation(env));
   }
 };
