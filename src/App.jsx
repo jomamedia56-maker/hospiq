@@ -167,8 +167,6 @@ function Home() {
               Get Started <span>→</span>
             </a>
 
-            <InstallApp compact />
-
           </div>
 
         </div>
@@ -231,6 +229,7 @@ function Home() {
               7-day free trial for every registered hotel workspace.
             </div>
 
+            {/* DOWNLOAD HOSPIQ */}
             <InstallApp />
 
           </motion.div>
