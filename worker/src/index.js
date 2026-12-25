@@ -3769,15 +3769,21 @@ async function getHotelReports(request, env, cors, user) {
   const result = await getModuleAccess(request, env, cors, user);
   if (result.error) return result.error;
 
-  const [bookings, payments, rooms, guests, inventory, maintenance, orders] =
+  // Reports contain financial information. Keep them owner/manager-only,
+  // while preserving read-only access when a hotel's trial has expired.
+  const permissionError = requireModuleManager(result.access, cors, false);
+  if (permissionError) return permissionError;
+
+  const [bookings, payments, rooms, guests, inventory, maintenance, orders, expenses] =
     await Promise.all([
-      getRows(env, "bookings", result.hotelId, { select: "id,status,total_amount,discount_amount,check_in,expected_check_out,created_at", limit: 5000 }),
-      getRows(env, "payments", result.hotelId, { select: "id,amount,verification_status,payment_status,created_at", limit: 5000 }),
+      getRows(env, "bookings", result.hotelId, { select: "id,status,total_amount,discount_amount,check_in,expected_check_out,created_at", order: "created_at.desc", limit: 5000 }),
+      getRows(env, "payments", result.hotelId, { select: "id,amount,verification_status,payment_status,created_at", order: "created_at.desc", limit: 5000 }),
       getRows(env, "rooms", result.hotelId, { select: "id,status", limit: 2000 }),
-      getRows(env, "guests", result.hotelId, { select: "id,created_at", limit: 5000 }),
+      getRows(env, "guests", result.hotelId, { select: "id,created_at", order: "created_at.desc", limit: 5000 }),
       getRows(env, "inventory_items", result.hotelId, { select: "id,quantity,minimum_quantity,unit_cost", limit: 2000 }),
       getRows(env, "maintenance_tasks", result.hotelId, { select: "id,status,priority", limit: 2000 }),
-      getRows(env, "restaurant_orders", result.hotelId, { select: "id,status,payment_status,subtotal,created_at", limit: 5000 })
+      getRows(env, "restaurant_orders", result.hotelId, { select: "id,status,payment_status,subtotal,created_at", order: "created_at.desc", limit: 5000 }),
+      getRows(env, "hotel_expenses", result.hotelId, { select: "id,title,category,description,amount,payment_method,expense_date,created_at", order: "expense_date.desc,created_at.desc", limit: 5000 })
     ]);
 
   const validBookings = bookings || [];
@@ -3787,6 +3793,7 @@ async function getHotelReports(request, env, cors, user) {
   const validInventory = inventory || [];
   const validMaintenance = maintenance || [];
   const validOrders = orders || [];
+  const validExpenses = expenses || [];
 
   const verifiedRevenue = validPayments
     .filter(item =>
@@ -3794,6 +3801,22 @@ async function getHotelReports(request, env, cors, user) {
       ["verified", "not_required"].includes(item.verification_status)
     )
     .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+
+  const totalExpenses = validExpenses.reduce(
+    (sum, item) => sum + Number(item.amount || 0),
+    0
+  );
+
+  const expenseBreakdown = Object.values(validExpenses.reduce((groups, item) => {
+    const category = item.category || "Other";
+    if (!groups[category]) groups[category] = { category, amount: 0, count: 0 };
+    groups[category].amount += Number(item.amount || 0);
+    groups[category].count += 1;
+    return groups;
+  }, {})).map(item => ({
+    ...item,
+    amount: Math.round(item.amount * 100) / 100
+  })).sort((a, b) => b.amount - a.amount);
 
   const inventoryValue = validInventory.reduce(
     (sum, item) => sum + Number(item.quantity || 0) * Number(item.unit_cost || 0),
@@ -3814,6 +3837,9 @@ async function getHotelReports(request, env, cors, user) {
       occupied_rooms: validRooms.filter(item => item.status === "occupied").length,
       available_rooms: validRooms.filter(item => item.status === "available").length,
       verified_payment_revenue: Math.round(verifiedRevenue * 100) / 100,
+      total_expenses: Math.round(totalExpenses * 100) / 100,
+      net_operating_income: Math.round((verifiedRevenue - totalExpenses) * 100) / 100,
+      expense_count: validExpenses.length,
       pending_payment_count: validPayments.filter(item => item.verification_status === "pending").length,
       inventory_items: validInventory.length,
       inventory_value: Math.round(inventoryValue * 100) / 100,
@@ -3824,6 +3850,8 @@ async function getHotelReports(request, env, cors, user) {
     },
     bookings: validBookings,
     payments: validPayments,
+    expenses: validExpenses,
+    expense_breakdown: expenseBreakdown,
     room_status: validRooms,
     maintenance: validMaintenance,
     restaurant_orders: validOrders
