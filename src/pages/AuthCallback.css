@@ -1,121 +1,54 @@
-
-.auth-callback {
-  min-height: 100vh;
-  min-height: 100svh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background:
-    radial-gradient(circle at 15% 15%, #003bff18, transparent 35%),
-    radial-gradient(circle at 85% 85%, #ffd52416, transparent 30%),
-    #071426;
+.auth-callback-page {
+  min-height: 100vh; min-height: 100svh; display: grid; place-items: center;
+  padding: 24px; background: radial-gradient(circle at 15% 15%, #003bff22, transparent 35%),
+  radial-gradient(circle at 85% 85%, #ffd52418, transparent 30%), #071426;
   font-family: "DM Sans", sans-serif;
 }
-
 .auth-callback-card {
-  width: 100%;
-  max-width: 470px;
-  padding: 48px 35px;
-  border: 1px solid #ffffff18;
-  border-radius: 26px;
-  background: #10213a;
-  color: #ffffff;
-  text-align: center;
-  box-shadow: 0 25px 80px #00000045;
+  width: 100%; max-width: 490px; padding: 38px 36px; border: 1px solid #ffffff1c;
+  border-radius: 25px; background: linear-gradient(155deg, #122744, #0b1b30);
+  color: #fff; text-align: center; box-shadow: 0 28px 90px #0008;
 }
-
-.auth-callback-icon {
-  width: 76px;
-  height: 76px;
-  display: grid;
-  place-items: center;
-  margin: 0 auto 25px;
-  border-radius: 24px;
-  background: #ffffff10;
-  color: #ffd524;
-}
-
-.auth-callback-icon.success {
-  color: #36d996;
-  background: #36d99615;
-}
-
-.auth-callback-icon.error {
-  color: #ff7777;
-  background: #ff777715;
-}
-
-.auth-callback-brand {
-  color: #ffd524;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 5px;
-  margin-bottom: 13px;
-}
-
-.auth-callback-card h1 {
-  font-size: clamp(23px, 5vw, 30px);
-  font-weight: 800;
-  margin: 0 0 15px;
-}
-
-.auth-callback-message {
-  color: #b5c2d5;
-  font-size: 14px;
-  line-height: 1.8;
-  margin: 0;
-}
-
-.auth-callback-note {
-  margin-top: 20px;
-  padding: 13px;
-  border-radius: 12px;
-  background: #ffffff08;
-  color: #d9e2ef;
-  font-size: 12px;
-  line-height: 1.7;
-}
-
-.auth-callback-link {
-  display: inline-flex;
-  justify-content: center;
-  margin-top: 30px;
-  padding: 14px 24px;
-  border-radius: 12px;
-  background: #003bff;
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 800;
-  transition: transform 0.25s, background 0.25s;
-}
-
-.auth-callback-link:hover {
-  background: #2455ff;
-  transform: translateY(-3px);
-}
-
-.auth-callback-card footer {
-  margin-top: 35px;
-  padding-top: 20px;
-  border-top: 1px solid #ffffff15;
-  color: #8796ac;
-  font-size: 11px;
-}
-
-.auth-callback-card footer strong {
-  color: #ffffff;
-}
-
-@media (max-width: 480px) {
-  .auth-callback-card {
-    padding: 38px 22px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .auth-callback-card,
-  .auth-callback-card * {
-    animation: none !important;
-    transition: none !important;
-  }
-}
+.auth-callback-brand { display:flex; align-items:center; justify-content:center; gap:11px;
+  margin-bottom:30px; font-size:22px; font-weight:900; letter-spacing:1px; }
+.auth-callback-brand > span:last-child > span { color:#ffd524; }
+.auth-callback-brand-icon { width:42px; height:42px; display:grid; place-items:center;
+  border-radius:13px; background:#003bff; color:#ffd524; }
+.auth-callback-icon { width:72px; height:72px; display:grid; place-items:center;
+  margin:0 auto 20px; border-radius:22px; background:#ffffff10; color:#ffd524; }
+.auth-callback-icon.success { color:#39d99a; background:#39d99a18; }
+.auth-callback-icon.error { color:#ff8585; background:#ff858518; }
+.auth-callback-eyebrow { color:#ffd524; font-size:9px; font-weight:900; letter-spacing:2px; }
+.auth-callback-card h1 { margin:12px 0; font-size:clamp(25px,5vw,32px); font-weight:900; letter-spacing:-1px; }
+.auth-callback-message { margin:0 auto 22px; max-width:390px; color:#b9c8dc;
+  font-size:13px; line-height:1.8; overflow-wrap:anywhere; }
+.auth-callback-email { display:grid; gap:6px; padding:13px 15px; margin:0 0 22px;
+  border:1px solid #ffffff18; border-radius:12px; background:#ffffff08; text-align:left; }
+.auth-callback-email span { color:#8fa4bf; font-size:9px; font-weight:800; letter-spacing:1px; }
+.auth-callback-email strong { color:#fff; font-size:13px; overflow-wrap:anywhere; }
+.auth-callback-form { display:grid; gap:11px; text-align:left; }
+.auth-callback-form > label { margin-top:7px; color:#dce6f4; font-size:9px; font-weight:900; letter-spacing:1.2px; }
+.auth-callback-input { min-height:53px; display:flex; align-items:center; gap:11px; padding:0 13px;
+  border:1px solid #ffffff24; border-radius:12px; background:#071426; color:#91a6c0; }
+.auth-callback-input:focus-within { border-color:#5d83ff; box-shadow:0 0 0 3px #003bff28; }
+.auth-callback-input input { width:100%; min-width:0; height:50px; border:0; outline:0;
+  background:transparent; color:#fff; font:inherit; font-size:13px; }
+.auth-callback-input input::placeholder { color:#71839a; }
+.auth-callback-input button { display:grid; place-items:center; padding:5px; border:0;
+  background:transparent; color:#9fb0c5; cursor:pointer; }
+.auth-callback-hint { color:#8fa1b8; font-size:10px; line-height:1.6; }
+.auth-callback-button { min-height:52px; display:flex; align-items:center; justify-content:center;
+  gap:10px; width:100%; margin-top:13px; padding:13px 18px; border:0; border-radius:12px;
+  background:linear-gradient(110deg,#003bff,#285cff); color:#fff; font-size:12px;
+  font-weight:900; text-decoration:none; cursor:pointer; transition:transform .2s,box-shadow .2s; }
+.auth-callback-button:hover:not(:disabled) { transform:translateY(-2px); box-shadow:0 12px 28px #003bff45; }
+.auth-callback-button:disabled { opacity:.65; cursor:wait; }
+.auth-callback-spinner { animation:auth-callback-spin 1s linear infinite; }
+@keyframes auth-callback-spin { to { transform:rotate(360deg); } }
+.auth-callback-footer { display:grid; gap:7px; margin-top:28px; padding-top:19px;
+  border-top:1px solid #ffffff18; color:#8799b1; font-size:9px; }
+.auth-callback-footer strong { color:#fff; }
+@media(max-width:520px) { .auth-callback-page { padding:14px; align-items:start; }
+  .auth-callback-card { padding:30px 21px; border-radius:19px; margin:auto 0; } }
+@media(prefers-reduced-motion:reduce) { .auth-callback-card *, .auth-callback-card *::before,
+  .auth-callback-card *::after { animation:none!important; transition:none!important; } }
