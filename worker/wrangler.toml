@@ -1,4 +1,3 @@
-
 name = "hospiq"
 main = "src/index.js"
 compatibility_date = "2026-12-23"
@@ -14,3 +13,6 @@ run_worker_first = ["/api/*"]
 ALLOWED_ORIGINS = "https://hospiq.jomamedia.com.ng"
 APP_URL = "https://hospiq.jomamedia.com.ng"
 SUPABASE_URL = "https://qieyxmbqhcrqgwitcrxp.supabase.co"
+
+[triggers]
+crons = ["0 */6 * * *"]
