@@ -25,6 +25,7 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
 
 import ProtectedRoute from "./components/ProtectedRoute";
+import InstallApp from "./components/InstallApp";
 
 import { apiRequest } from "./lib/api";
 
@@ -107,7 +108,7 @@ const homepageFAQs = [
   },
   {
     question: "Can I access HOSPIQ on my phone?",
-    answer: "HOSPIQ is designed with responsive layouts to support access from compatible mobile devices, tablets and computers."
+    answer: "HOSPIQ supports compatible mobile devices, tablets and computers. You can also install it on supported devices."
   }
 ];
 
@@ -157,6 +158,7 @@ function Home() {
           </nav>
 
           <div className="site-header-actions">
+
             <a href="/login" className="site-login-link">
               Sign In
             </a>
@@ -164,6 +166,9 @@ function Home() {
             <a href="/register" className="site-register-link">
               Get Started <span>→</span>
             </a>
+
+            <InstallApp compact />
+
           </div>
 
         </div>
@@ -225,6 +230,8 @@ function Home() {
               <span>✦</span>
               7-day free trial for every registered hotel workspace.
             </div>
+
+            <InstallApp />
 
           </motion.div>
 
@@ -363,12 +370,8 @@ function Home() {
         <div className="site-intro-grid">
 
           <div className="site-intro-card dark">
-            <span className="site-card-number">
-              01 / CLARITY
-            </span>
-
+            <span className="site-card-number">01 / CLARITY</span>
             <h3>See your operations more clearly.</h3>
-
             <p>
               Keep important hotel information organised
               instead of relying on scattered records and
@@ -377,12 +380,8 @@ function Home() {
           </div>
 
           <div className="site-intro-card blue">
-            <span className="site-card-number">
-              02 / CONTROL
-            </span>
-
+            <span className="site-card-number">02 / CONTROL</span>
             <h3>Manage important details in one workspace.</h3>
-
             <p>
               Build a more structured way to handle the
               daily activities that keep your hotel running.
@@ -390,16 +389,11 @@ function Home() {
           </div>
 
           <div className="site-intro-card gold">
-            <span className="site-card-number">
-              03 / EXPERIENCE
-            </span>
-
+            <span className="site-card-number">03 / EXPERIENCE</span>
             <h3>Make room for better guest experiences.</h3>
-
             <p>
               When operations are better organised, your
-              team can focus more attention on the people
-              who matter: your guests.
+              team can focus more attention on your guests.
             </p>
           </div>
 
@@ -452,12 +446,9 @@ function Home() {
               </span>
 
               <h3>{feature.title}</h3>
-
               <p>{feature.text}</p>
 
-              <span className="site-feature-arrow">
-                ↗
-              </span>
+              <span className="site-feature-arrow">↗</span>
 
             </motion.article>
 
@@ -467,7 +458,7 @@ function Home() {
 
       </section>
 
-      {/* HOSPITALITY INFORMATION */}
+      {/* HOSPITALITY */}
 
       <section
         className="site-hospitality section-pad"
@@ -559,9 +550,7 @@ function Home() {
 
         <div className="site-benefits-heading">
 
-          <span className="site-section-label">
-            WHY HOSPIQ
-          </span>
+          <span className="site-section-label">WHY HOSPIQ</span>
 
           <h2>
             A more organised way to run your hotel.
@@ -621,14 +610,9 @@ function Home() {
               key={item.quote}
             >
 
-              <span className="site-quote-mark">
-                “
-              </span>
-
+              <span className="site-quote-mark">“</span>
               <p>{item.quote}</p>
-
               <small>{item.author}</small>
-
               <span className="site-quote-index">
                 0{index + 1}
               </span>
@@ -656,9 +640,7 @@ function Home() {
               SIMPLE HOTEL WORKSPACE PRICING
             </span>
 
-            <h2>
-              Start with 7 days on us.
-            </h2>
+            <h2>Start with 7 days on us.</h2>
 
             <p>
               Explore your HOSPIQ hotel workspace with a
@@ -671,7 +653,6 @@ function Home() {
           <div className="site-price">
 
             <small>ONE-TIME ACTIVATION</small>
-
             <strong>₦100,000</strong>
 
             <span>
@@ -704,9 +685,7 @@ function Home() {
 
         <div className="site-section-heading">
 
-          <span className="site-section-label">
-            NEED TO KNOW
-          </span>
+          <span className="site-section-label">NEED TO KNOW</span>
 
           <h2>
             Frequently asked
@@ -919,25 +898,13 @@ function HotelApplicationRoutes() {
   return (
     <Routes>
 
-      <Route
-        path="/"
-        element={<Home />}
-      />
+      <Route path="/" element={<Home />} />
 
-      <Route
-        path="/register"
-        element={<Register />}
-      />
+      <Route path="/register" element={<Register />} />
 
-      <Route
-        path="/login"
-        element={<Login />}
-      />
+      <Route path="/login" element={<Login />} />
 
-      <Route
-        path="/auth/callback"
-        element={<AuthCallback />}
-      />
+      <Route path="/auth/callback" element={<AuthCallback />} />
 
       <Route element={<ProtectedRoute />}>
 
