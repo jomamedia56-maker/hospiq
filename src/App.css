@@ -81,6 +81,8 @@
   display: flex;
   align-items: center;
   gap: 20px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .site-register-link {
@@ -146,6 +148,7 @@
 
 .site-hero-copy {
   max-width: 600px;
+  min-width: 0;
 }
 
 .site-eyebrow,
@@ -250,6 +253,25 @@
 
 .site-hero-note span {
   color: var(--site-gold);
+}
+
+/* DOWNLOAD HOSPIQ ALIGNMENT */
+
+.site-hero-copy .hospiq-install {
+  width: 100%;
+  max-width: 520px;
+  margin: 22px 0 0;
+  box-sizing: border-box;
+  justify-content: space-between;
+}
+
+.site-hero-copy .hospiq-install-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.site-hero-copy .hospiq-install-button {
+  flex-shrink: 0;
 }
 
 .site-hero-visual {
@@ -1129,6 +1151,21 @@
     padding: 11px 13px;
   }
 
+  .site-hero-copy .hospiq-install {
+    max-width: 100%;
+    gap: 9px;
+    padding: 12px;
+  }
+
+  .site-hero-copy .hospiq-install-content span {
+    font-size: 10px;
+  }
+
+  .site-hero-copy .hospiq-install-button {
+    padding: 10px;
+    font-size: 10px;
+  }
+
   .section-pad {
     padding: 75px 20px;
   }
@@ -1189,6 +1226,30 @@
   .site-footer-bottom {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+
+@media (max-width: 380px) {
+  .site-logo {
+    font-size: 16px;
+  }
+
+  .site-header-actions {
+    gap: 8px;
+  }
+
+  .site-register-link {
+    padding: 10px;
+    font-size: 8px;
+  }
+
+  .site-hero-copy .hospiq-install {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .site-hero-copy .hospiq-install-button {
+    width: 100%;
   }
 }
 
