@@ -362,10 +362,77 @@ async function getHotelOwnerContact(env, hotelId) {
   }
 }
 
+async function getHotelRoleContacts(env, hotelId, role) {
+  try {
+    const query = new URLSearchParams({
+      hotel_id: `eq.${hotelId}`,
+      role: `eq.${role}`,
+      status: "eq.active",
+      select: "user_id",
+      order: "created_at.asc"
+    });
+    const memberships = await supabaseAdminRequest(env, `hotel_memberships?${query}`);
+    const contacts = [];
+
+    for (const membership of Array.isArray(memberships) ? memberships : []) {
+      if (!membership.user_id) continue;
+      const response = await fetch(
+        `${getSupabaseUrl(env)}/auth/v1/admin/users/${membership.user_id}`,
+        {
+          headers: {
+            apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`
+          }
+        }
+      );
+      if (!response.ok) continue;
+      const payload = await response.json();
+      const account = payload.user || payload;
+      if (!account.email) continue;
+      contacts.push({
+        userId: membership.user_id,
+        email: account.email,
+        name: account.user_metadata?.full_name ||
+          account.raw_user_meta_data?.full_name ||
+          (role === "manager" ? "Hotel Manager" : "Hotel Owner")
+      });
+    }
+    return contacts;
+  } catch (error) {
+    console.error(`Unable to retrieve hotel ${role} contacts:`, error?.message || "Unknown error");
+    return [];
+  }
+}
+
 async function emailHotelOwner(env, hotelId, email) {
   const owner = await getHotelOwnerContact(env, hotelId);
   if (!owner?.email) return { sent: false, skipped: true };
   return sendHospiqEmail(env, { ...email, to: owner.email, name: owner.name });
+}
+
+async function emailHotelOwnerAndManagers(env, hotelId, email) {
+  const owner = await getHotelOwnerContact(env, hotelId);
+  const managers = await getHotelRoleContacts(env, hotelId, "manager");
+  const recipients = [owner, ...managers].filter(contact => contact?.email);
+  const unique = new Map();
+  for (const contact of recipients) {
+    const key = contact.email.trim().toLowerCase();
+    if (key && !unique.has(key)) unique.set(key, contact);
+  }
+
+  const results = [];
+  for (const contact of unique.values()) {
+    results.push(await sendHospiqEmail(env, {
+      ...email,
+      to: contact.email,
+      name: contact.name
+    }));
+  }
+  return {
+    sent: results.some(result => result.sent),
+    sentCount: results.filter(result => result.sent).length,
+    skipped: results.length === 0
+  };
 }
 
 // =====================================================
@@ -2868,7 +2935,7 @@ async function bookingTransition(request, env, cors, user, bookingId, action) {
 
   const booking = await getHotelRecord(env, "bookings", bookingId, result.hotelId);
 
-  await emailHotelOwner(env, result.hotelId, {
+  await emailHotelOwnerAndManagers(env, result.hotelId, {
     subject: action === "check-in" ? "Guest Checked In | HOSPIQ" : "Guest Checked Out | HOSPIQ",
     preheader: action === "check-in" ? "A guest has checked into your hotel." : "A guest has checked out of your hotel.",
     heading: action === "check-in" ? "Guest check-in completed" : "Guest check-out completed",
