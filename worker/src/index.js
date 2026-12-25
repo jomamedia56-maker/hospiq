@@ -2924,6 +2924,64 @@ async function deleteInventoryItem(request, env, cors, user, itemId) {
   return json({ success: true, message: "Inventory item deleted." }, 200, cors);
 }
 
+async function recordInventoryMovement(request, env, cors, user, itemId) {
+  if (!isValidUuid(itemId)) {
+    return json({ error: "Invalid inventory item ID." }, 400, cors);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid stock movement." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const item = await getHotelRecord(
+    env, "inventory_items", itemId, result.hotelId
+  );
+  if (!item) {
+    return json({ error: "Inventory item not found." }, 404, cors);
+  }
+
+  const movementType = cleanText(body.movement_type, 20).toLowerCase();
+  const quantity = parseQuantity(body.quantity, false);
+  const reason = cleanText(body.reason || "", 500);
+
+  if (!["in", "out", "adjustment"].includes(movementType)) {
+    return json({ error: "Invalid stock movement type." }, 400, cors);
+  }
+  if (!quantity.valid || quantity.value <= 0) {
+    return json({ error: "Enter a valid quantity greater than zero." }, 400, cors);
+  }
+  if (reason.length < 2) {
+    return json({ error: "Please provide a reason for this movement." }, 400, cors);
+  }
+
+  const movementResult = await supabaseAdminRequest(
+    env,
+    "rpc/record_inventory_movement",
+    {
+      method: "POST",
+      body: {
+        p_hotel_id: result.hotelId,
+        p_item_id: itemId,
+        p_movement_type: movementType,
+        p_quantity: quantity.value,
+        p_reason: reason,
+        p_user_id: user.id
+      }
+    }
+  );
+
+  return json({
+    success: true,
+    message: "Stock movement recorded successfully.",
+    result: movementResult
+  }, 200, cors);
+}
+
 // =====================================================
 // MAINTENANCE
 // =====================================================
@@ -3698,6 +3756,15 @@ export default {
           if (method === "GET") return await listInventory(request, env, cors, auth.user);
           if (method === "POST") return await createInventoryItem(request, env, cors, auth.user);
           return json({ error: "Method not allowed for inventory." }, 405, cors);
+        }
+
+        const movementMatch = pathname.match(
+          /^\/api\/inventory\/([0-9a-f-]+)\/movements$/i
+        );
+        if (movementMatch && method === "POST") {
+          return await recordInventoryMovement(
+            request, env, cors, auth.user, movementMatch[1]
+          );
         }
 
         const itemMatch = pathname.match(/^\/api\/inventory\/([0-9a-f-]+)$/i);
