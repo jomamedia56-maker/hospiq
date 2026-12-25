@@ -1,0 +1,24 @@
+{
+  "id": "/",
+  "name": "HOSPIQ Hotel Management System",
+  "short_name": "HOSPIQ",
+  "description": "Professional Hotel Management Software powered by JOMA'S MEDIA.",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#071426",
+  "theme_color": "#003BFF",
+  "categories": [
+    "business",
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "/icons/hospiq.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
