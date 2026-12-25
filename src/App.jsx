@@ -138,8 +138,6 @@ function Home() {
   return (
     <main className="hospiq-site">
 
-      {/* NAVIGATION */}
-
       <header className="site-header">
         <div className="site-header-inner">
 
@@ -158,7 +156,6 @@ function Home() {
           </nav>
 
           <div className="site-header-actions">
-
             <a href="/login" className="site-login-link">
               Sign In
             </a>
@@ -166,13 +163,10 @@ function Home() {
             <a href="/register" className="site-register-link">
               Get Started <span>→</span>
             </a>
-
           </div>
 
         </div>
       </header>
-
-      {/* HERO */}
 
       <section className="site-hero" id="home">
 
@@ -229,12 +223,9 @@ function Home() {
               7-day free trial for every registered hotel workspace.
             </div>
 
-            {/* DOWNLOAD HOSPIQ */}
             <InstallApp />
 
           </motion.div>
-
-          {/* DASHBOARD PREVIEW */}
 
           <motion.div
             className="site-hero-visual"
@@ -255,16 +246,13 @@ function Home() {
 
             <div className="site-visual-welcome">
               <small>YOUR HOTEL. YOUR OPERATIONS.</small>
-
               <h3>Everything in its right place.</h3>
-
               <p>
                 A more organised approach to hotel management.
               </p>
             </div>
 
             <div className="site-visual-stats">
-
               <div>
                 <span>ROOMS</span>
                 <strong>01</strong>
@@ -282,12 +270,10 @@ function Home() {
                 <strong>03</strong>
                 <small>Reservations</small>
               </div>
-
             </div>
 
             <div className="site-visual-bottom">
               <span>✦</span>
-
               <div>
                 <strong>EVERY STAY. EVERY DETAIL.</strong>
                 <small>UNDER CONTROL.</small>
@@ -303,7 +289,6 @@ function Home() {
               }}
             >
               <span>✦</span>
-
               <div>
                 <strong>SMARTER OPERATIONS</strong>
                 <small>Powered by HOSPIQ</small>
@@ -313,8 +298,6 @@ function Home() {
           </motion.div>
 
         </div>
-
-        {/* MOVING TEXT */}
 
         <div className="site-marquee">
           <motion.div
@@ -339,12 +322,9 @@ function Home() {
 
       </section>
 
-      {/* ABOUT */}
-
       <section className="site-intro section-pad" id="about">
 
         <div className="site-section-heading">
-
           <span className="site-section-label">
             INTRODUCING HOSPIQ
           </span>
@@ -363,7 +343,6 @@ function Home() {
             HOSPIQ is built to help bring these essential
             activities into one place.
           </p>
-
         </div>
 
         <div className="site-intro-grid">
@@ -400,12 +379,9 @@ function Home() {
 
       </section>
 
-      {/* FEATURES */}
-
       <section className="site-features section-pad" id="features">
 
         <div className="site-section-heading">
-
           <span className="site-section-label">
             WHAT HOSPIQ BRINGS TOGETHER
           </span>
@@ -420,13 +396,11 @@ function Home() {
             important responsibilities involved in running
             a hospitality business.
           </p>
-
         </div>
 
         <div className="site-feature-grid">
 
           {homepageFeatures.map((feature, index) => (
-
             <motion.article
               className="site-feature-card"
               key={feature.title}
@@ -450,14 +424,11 @@ function Home() {
               <span className="site-feature-arrow">↗</span>
 
             </motion.article>
-
           ))}
 
         </div>
 
       </section>
-
-      {/* HOSPITALITY */}
 
       <section
         className="site-hospitality section-pad"
@@ -465,7 +436,6 @@ function Home() {
       >
 
         <div className="site-hospitality-content">
-
           <span className="site-section-label">
             THE HOSPITALITY STANDARD
           </span>
@@ -495,7 +465,6 @@ function Home() {
           >
             Start with HOSPIQ <span>→</span>
           </a>
-
         </div>
 
         <div className="site-hospitality-points">
@@ -522,33 +491,25 @@ function Home() {
               text: "Give your team a clearer operational foundation."
             }
           ].map((item) => (
-
             <div
               className="site-hospitality-point"
               key={item.number}
             >
-
               <span>{item.number}</span>
-
               <div>
                 <h3>{item.title}</h3>
                 <p>{item.text}</p>
               </div>
-
             </div>
-
           ))}
 
         </div>
 
       </section>
 
-      {/* BENEFITS */}
-
       <section className="site-benefits section-pad">
 
         <div className="site-benefits-heading">
-
           <span className="site-section-label">WHY HOSPIQ</span>
 
           <h2>
@@ -560,30 +521,22 @@ function Home() {
             towards clearer, more connected day-to-day
             operations.
           </p>
-
         </div>
 
         <div className="site-benefit-list">
-
           {homepageBenefits.map((benefit) => (
-
             <div key={benefit}>
               <span>✓</span>
               <p>{benefit}</p>
             </div>
-
           ))}
-
         </div>
 
       </section>
 
-      {/* HOSPITALITY QUOTES */}
-
       <section className="site-quotes section-pad">
 
         <div className="site-section-heading">
-
           <span className="site-section-label">
             HOSPITALITY THOUGHTS
           </span>
@@ -597,34 +550,25 @@ function Home() {
             Thoughts that remind us what great hospitality
             is all about.
           </p>
-
         </div>
 
         <div className="site-quote-grid">
-
           {hospitalityQuotes.map((item, index) => (
-
             <article
               className="site-quote-card"
               key={item.quote}
             >
-
               <span className="site-quote-mark">“</span>
               <p>{item.quote}</p>
               <small>{item.author}</small>
               <span className="site-quote-index">
                 0{index + 1}
               </span>
-
             </article>
-
           ))}
-
         </div>
 
       </section>
-
-      {/* PRICING */}
 
       <section
         className="site-pricing section-pad"
@@ -634,7 +578,6 @@ function Home() {
         <div className="site-pricing-card">
 
           <div>
-
             <span className="site-section-label">
               SIMPLE HOTEL WORKSPACE PRICING
             </span>
@@ -646,11 +589,9 @@ function Home() {
               7-day free trial. After the trial, activate
               your hotel workspace with a one-time payment.
             </p>
-
           </div>
 
           <div className="site-price">
-
             <small>ONE-TIME ACTIVATION</small>
             <strong>₦100,000</strong>
 
@@ -664,7 +605,6 @@ function Home() {
             >
               Register Your Hotel <span>→</span>
             </a>
-
           </div>
 
         </div>
@@ -678,12 +618,9 @@ function Home() {
 
       </section>
 
-      {/* FAQ */}
-
       <section className="site-faq section-pad" id="faq">
 
         <div className="site-section-heading">
-
           <span className="site-section-label">NEED TO KNOW</span>
 
           <h2>
@@ -694,34 +631,25 @@ function Home() {
           <p>
             Helpful information to get you started with HOSPIQ.
           </p>
-
         </div>
 
         <div className="site-faq-list">
-
           {homepageFAQs.map((faq) => (
-
             <details
               className="site-faq-item"
               key={faq.question}
             >
-
               <summary>
                 <span>{faq.question}</span>
                 <b>+</b>
               </summary>
 
               <p>{faq.answer}</p>
-
             </details>
-
           ))}
-
         </div>
 
       </section>
-
-      {/* FINAL CALL TO ACTION */}
 
       <section className="site-final-cta">
 
@@ -739,7 +667,6 @@ function Home() {
         </p>
 
         <div className="site-hero-actions">
-
           <a
             href="/register"
             className="site-primary-button"
@@ -753,19 +680,15 @@ function Home() {
           >
             Already registered? Sign In
           </a>
-
         </div>
 
       </section>
-
-      {/* FOOTER */}
 
       <footer className="site-footer">
 
         <div className="site-footer-main">
 
           <div className="site-footer-brand">
-
             <a href="/" className="site-logo">
               <span className="site-logo-icon">H</span>
               <span>HOSPIQ<span>.</span></span>
@@ -779,34 +702,26 @@ function Home() {
               A smarter approach to hotel operations
               and hospitality management.
             </small>
-
           </div>
 
           <div className="site-footer-links">
-
             <strong>EXPLORE</strong>
-
             <a href="#about">About HOSPIQ</a>
             <a href="#features">Features</a>
             <a href="#hospitality">Hospitality</a>
             <a href="#pricing">Pricing</a>
             <a href="#faq">FAQs</a>
-
           </div>
 
           <div className="site-footer-links">
-
             <strong>YOUR ACCOUNT</strong>
-
             <a href="/register">Register Your Hotel</a>
             <a href="/login">Sign In</a>
-
           </div>
 
         </div>
 
         <div className="site-footer-bottom">
-
           <span>
             © {new Date().getFullYear()} HOSPIQ. All rights reserved.
           </span>
@@ -818,7 +733,6 @@ function Home() {
           <span>
             Powered by <strong>JOMA'S MEDIA</strong>
           </span>
-
         </div>
 
       </footer>
@@ -903,10 +817,7 @@ function HotelApplicationRoutes() {
 
       <Route path="/login" element={<Login />} />
 
-      <Route path="/auth/callback" element={<AuthCallback />} />
-
       <Route element={<ProtectedRoute />}>
-
         <Route
           path="/dashboard"
           element={<Dashboard />}
@@ -916,7 +827,6 @@ function HotelApplicationRoutes() {
           path="/subscription"
           element={<Subscription />}
         />
-
       </Route>
 
       <Route
@@ -948,6 +858,13 @@ function ApplicationRoutes() {
         }
       />
 
+      {/* AUTH CALLBACK MUST STAY OUTSIDE WORKSPACE PROVIDER */}
+      <Route
+        path="/auth/callback"
+        element={<AuthCallback />}
+      />
+
+      {/* HOTEL APPLICATION */}
       <Route
         path="/*"
         element={
