@@ -2103,6 +2103,1467 @@ async function rejectLicensePayment(request, env, cors) {
   }, 200, cors);
 }
 
+
+// =====================================================
+// SHARED REQUEST AND VALIDATION HELPERS
+// =====================================================
+
+async function readJsonBody(request) {
+  try {
+    const body = await request.json();
+    return body && typeof body === "object" && !Array.isArray(body)
+      ? body
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function parsePrice(value, allowNull = false) {
+  if ((value === null || value === undefined) && allowNull) {
+    return { valid: true, value: null };
+  }
+
+  if (typeof value !== "number" && typeof value !== "string") {
+    return { valid: false, value: null };
+  }
+
+  if (typeof value === "string" && value.trim() === "") {
+    return { valid: false, value: null };
+  }
+
+  const amount = Number(value);
+
+  if (!Number.isFinite(amount) || amount < 0 || amount > 9999999999.99) {
+    return { valid: false, value: null };
+  }
+
+  return {
+    valid: true,
+    value: Math.round((amount + Number.EPSILON) * 100) / 100
+  };
+}
+
+function parseQuantity(value, allowZero = false) {
+  if (typeof value !== "number" && typeof value !== "string") {
+    return { valid: false, value: null };
+  }
+
+  if (typeof value === "string" && value.trim() === "") {
+    return { valid: false, value: null };
+  }
+
+  const quantity = Number(value);
+
+  if (
+    !Number.isFinite(quantity) ||
+    quantity < (allowZero ? 0 : Number.EPSILON) ||
+    quantity > 999999999999 ||
+    Math.round(quantity * 1000) !== quantity * 1000
+  ) {
+    return { valid: false, value: null };
+  }
+
+  return { valid: true, value: quantity };
+}
+
+function isPlainObject(value) {
+  return Boolean(value) &&
+    typeof value === "object" &&
+    !Array.isArray(value);
+}
+
+function getHotelId(request, body = null) {
+  const url = new URL(request.url);
+  return cleanText(
+    body?.hotel_id || url.searchParams.get("hotel_id") || "",
+    50
+  );
+}
+
+async function getModuleAccess(request, env, cors, user, body = null) {
+  const hotelId = getHotelId(request, body);
+
+  if (!isValidUuid(hotelId)) {
+    return {
+      error: json({ error: "A valid hotel workspace is required." }, 400, cors)
+    };
+  }
+
+  const access = await getHotelAccess(user, hotelId, env);
+
+  if (access.error) {
+    return {
+      error: json({ error: access.error }, access.status, cors)
+    };
+  }
+
+  return { hotelId, access };
+}
+
+function requireModuleManager(access, cors, requireOperational = true) {
+  if (!requireManagementRole(access)) {
+    return json({
+      error: "Only the hotel owner or manager can perform this action."
+    }, 403, cors);
+  }
+
+  if (requireOperational && !requireOperationalAccess(access)) {
+    return json({
+      error: "Your hotel licence or free trial has expired. Renew your licence to make changes."
+    }, 403, cors);
+  }
+
+  return null;
+}
+
+function validTextField(value, min, max) {
+  return typeof value === "string" &&
+    value.trim().length >= min &&
+    value.trim().length <= max;
+}
+
+async function getRows(env, table, hotelId, options = {}) {
+  const query = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`,
+    select: options.select || "*",
+    ...(options.order ? { order: options.order } : {}),
+    ...(options.limit ? { limit: String(options.limit) } : {}),
+    ...(options.extra || {})
+  });
+
+  return await supabaseAdminRequest(env, `${table}?${query}`);
+}
+
+async function getHotelRecord(env, table, id, hotelId, select = "*") {
+  const query = new URLSearchParams({
+    id: `eq.${id}`,
+    hotel_id: `eq.${hotelId}`,
+    select,
+    limit: "1"
+  });
+
+  const rows = await supabaseAdminRequest(env, `${table}?${query}`);
+  return rows?.[0] || null;
+}
+
+async function insertHotelRecord(env, table, record) {
+  const rows = await supabaseAdminRequest(env, table, {
+    method: "POST",
+    prefer: "return=representation",
+    body: record
+  });
+
+  return rows?.[0] || null;
+}
+
+async function patchHotelRecord(env, table, id, hotelId, updates) {
+  const query = new URLSearchParams({
+    id: `eq.${id}`,
+    hotel_id: `eq.${hotelId}`
+  });
+
+  const rows = await supabaseAdminRequest(env, `${table}?${query}`, {
+    method: "PATCH",
+    prefer: "return=representation",
+    body: updates
+  });
+
+  return rows?.[0] || null;
+}
+
+async function deleteHotelRecord(env, table, id, hotelId) {
+  const query = new URLSearchParams({
+    id: `eq.${id}`,
+    hotel_id: `eq.${hotelId}`
+  });
+
+  await supabaseAdminRequest(env, `${table}?${query}`, {
+    method: "DELETE"
+  });
+}
+
+async function moduleRouteAuth(request, env, cors) {
+  const missing = missingEnvironment(env, [
+    "SUPABASE_URL",
+    "SUPABASE_ANON_KEY",
+    "SUPABASE_SERVICE_ROLE_KEY"
+  ]);
+
+  if (missing.length) {
+    return {
+      error: json({ error: "HOSPIQ operational services are not configured." }, 503, cors)
+    };
+  }
+
+  const auth = await requireUser(request, env, cors);
+  if (auth.error) return { error: auth.error };
+
+  return { user: auth.user };
+}
+
+// =====================================================
+// GUESTS
+// =====================================================
+
+async function listGuests(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const guests = await getRows(env, "guests", result.hotelId, {
+    select: "id,hotel_id,full_name,phone,email,address,identification_type,identification_number,notes,created_at,updated_at",
+    order: "created_at.desc",
+    limit: 500
+  });
+
+  return json({ success: true, guests: guests || [] }, 200, cors);
+}
+
+async function createGuest(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid guest information." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  if (!requireOperationalAccess(result.access)) {
+    return json({
+      error: "Your hotel licence or free trial has expired. Renew your licence to create guests."
+    }, 403, cors);
+  }
+
+  const fullName = cleanText(body.full_name, 150);
+  const phone = nullableText(body.phone, 40);
+  const email = nullableText(body.email, 254);
+  const address = nullableText(body.address, 500);
+  const identificationType = nullableText(body.identification_type, 60);
+  const identificationNumber = nullableText(body.identification_number, 120);
+  const notes = nullableText(body.notes, 2000);
+
+  if (!validTextField(fullName, 2, 150)) {
+    return json({ error: "Guest name must contain between 2 and 150 characters." }, 400, cors);
+  }
+
+  if ([phone, email, address, identificationType, identificationNumber, notes].includes(undefined)) {
+    return json({ error: "One or more guest fields are invalid." }, 400, cors);
+  }
+
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return json({ error: "Enter a valid guest email address." }, 400, cors);
+  }
+
+  const guestId = await supabaseUserRpc(request, env, "create_hotel_guest", {
+    p_hotel_id: result.hotelId,
+    p_full_name: fullName,
+    p_phone: phone,
+    p_email: email,
+    p_address: address,
+    p_identification_type: identificationType,
+    p_identification_number: identificationNumber,
+    p_notes: notes
+  });
+
+  const id = typeof guestId === "string" ? guestId : guestId?.create_hotel_guest;
+  const guest = isValidUuid(id)
+    ? await getHotelRecord(env, "guests", id, result.hotelId)
+    : null;
+
+  return json({
+    success: true,
+    message: "Guest registered successfully.",
+    guest
+  }, 201, cors);
+}
+
+// =====================================================
+// BOOKINGS AND CHECK-IN / CHECK-OUT
+// =====================================================
+
+async function listBookings(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const bookings = await getRows(env, "bookings", result.hotelId, {
+    select: "id,hotel_id,room_id,guest_id,booking_reference,check_in,expected_check_out,actual_check_out,number_of_guests,nightly_rate,total_amount,discount_amount,status,special_requests,created_by,created_at,updated_at",
+    order: "created_at.desc",
+    limit: 500
+  });
+
+  const [rooms, guests, payments] = await Promise.all([
+    getRows(env, "rooms", result.hotelId, {
+      select: "id,room_number,category_id,status",
+      limit: 1000
+    }),
+    getRows(env, "guests", result.hotelId, {
+      select: "id,full_name,phone,email",
+      limit: 1000
+    }),
+    getRows(env, "payments", result.hotelId, {
+      select: "id,booking_id,transaction_reference,amount,payment_method,verification_status,payment_status,created_at",
+      order: "created_at.desc",
+      limit: 1000
+    })
+  ]);
+
+  const enriched = (bookings || []).map(booking => {
+    const room = (rooms || []).find(item => item.id === booking.room_id) || null;
+    const guest = (guests || []).find(item => item.id === booking.guest_id) || null;
+    const bookingPayments = (payments || []).filter(item => item.booking_id === booking.id);
+    const paid = bookingPayments
+      .filter(item =>
+        item.payment_status === "recorded" &&
+        ["verified", "not_required"].includes(item.verification_status)
+      )
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+
+    return {
+      ...booking,
+      room,
+      guest,
+      payments: bookingPayments,
+      paid_amount: Math.round(paid * 100) / 100,
+      outstanding_balance: Math.max(
+        0,
+        Math.round((Number(booking.total_amount || 0) -
+          Number(booking.discount_amount || 0) - paid) * 100) / 100
+      )
+    };
+  });
+
+  return json({
+    success: true,
+    bookings: enriched,
+    count: enriched.length
+  }, 200, cors);
+}
+
+async function createBooking(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid booking information." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  if (!requireOperationalAccess(result.access)) {
+    return json({
+      error: "Your hotel licence or free trial has expired. Renew your licence to create bookings."
+    }, 403, cors);
+  }
+
+  const roomId = cleanText(body.room_id, 50);
+  const guestId = cleanText(body.guest_id, 50);
+  const checkIn = cleanText(body.check_in, 60);
+  const checkOut = cleanText(body.expected_check_out, 60);
+  const guests = Number(body.number_of_guests);
+  const rate = parsePrice(body.nightly_rate);
+  const discount = parsePrice(body.discount_amount ?? 0);
+  const specialRequests = nullableText(body.special_requests, 2000);
+
+  if (
+    !isValidUuid(roomId) ||
+    !isValidUuid(guestId) ||
+    !checkIn ||
+    !checkOut ||
+    !Number.isInteger(guests) ||
+    guests < 1 ||
+    guests > 100 ||
+    !rate.valid ||
+    !discount.valid ||
+    specialRequests === undefined
+  ) {
+    return json({ error: "Complete all booking fields with valid information." }, 400, cors);
+  }
+
+  const checkInDate = new Date(checkIn);
+  const checkOutDate = new Date(checkOut);
+
+  if (
+    !Number.isFinite(checkInDate.getTime()) ||
+    !Number.isFinite(checkOutDate.getTime()) ||
+    checkOutDate <= checkInDate
+  ) {
+    return json({ error: "The check-out date must be after the check-in date." }, 400, cors);
+  }
+
+  const bookingId = await supabaseUserRpc(request, env, "create_hotel_booking", {
+    p_hotel_id: result.hotelId,
+    p_room_id: roomId,
+    p_guest_id: guestId,
+    p_check_in: checkInDate.toISOString(),
+    p_expected_check_out: checkOutDate.toISOString(),
+    p_number_of_guests: guests,
+    p_nightly_rate: rate.value,
+    p_discount_amount: discount.value,
+    p_special_requests: specialRequests
+  });
+
+  const id = typeof bookingId === "string"
+    ? bookingId
+    : bookingId?.create_hotel_booking;
+
+  const booking = isValidUuid(id)
+    ? await getHotelRecord(env, "bookings", id, result.hotelId)
+    : null;
+
+  return json({
+    success: true,
+    message: "Booking created successfully.",
+    booking
+  }, 201, cors);
+}
+
+async function bookingTransition(request, env, cors, user, bookingId, action) {
+  if (!isValidUuid(bookingId)) {
+    return json({ error: "Invalid booking ID." }, 400, cors);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid booking request." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  if (!requireOperationalAccess(result.access)) {
+    return json({
+      error: "Your hotel licence or free trial has expired. Renew your licence to continue."
+    }, 403, cors);
+  }
+
+  const functionName = action === "check-in"
+    ? "check_in_hotel_booking"
+    : "check_out_hotel_booking";
+
+  await supabaseUserRpc(request, env, functionName, {
+    p_hotel_id: result.hotelId,
+    p_booking_id: bookingId
+  });
+
+  const booking = await getHotelRecord(env, "bookings", bookingId, result.hotelId);
+
+  return json({
+    success: true,
+    message: action === "check-in"
+      ? "Guest checked in successfully."
+      : "Guest checked out successfully.",
+    booking
+  }, 200, cors);
+}
+
+// =====================================================
+// BOOKING PAYMENTS AND FINANCIAL APPROVALS
+// =====================================================
+
+async function listBookingPayments(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const payments = await getRows(env, "payments", result.hotelId, {
+    select: "id,hotel_id,booking_id,transaction_reference,amount,payment_method,verification_status,payment_status,recorded_by,verified_by,verified_at,payment_notes,created_at",
+    order: "created_at.desc",
+    limit: 1000
+  });
+
+  return json({ success: true, payments: payments || [] }, 200, cors);
+}
+
+async function recordBookingPayment(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid payment information." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  if (!requireOperationalAccess(result.access)) {
+    return json({ error: "Your hotel licence or free trial has expired." }, 403, cors);
+  }
+
+  const bookingId = cleanText(body.booking_id, 50);
+  const reference = cleanText(body.transaction_reference, 150);
+  const amount = parsePrice(body.amount);
+  const method = cleanText(body.payment_method, 30).toLowerCase();
+  const notes = nullableText(body.payment_notes, 1000);
+
+  if (
+    !isValidUuid(bookingId) ||
+    !reference ||
+    !amount.valid ||
+    amount.value <= 0 ||
+    !["cash", "bank_transfer", "pos", "online"].includes(method) ||
+    notes === undefined
+  ) {
+    return json({ error: "Enter a valid reference, amount and payment method." }, 400, cors);
+  }
+
+  const paymentId = await supabaseUserRpc(request, env, "record_hotel_payment", {
+    p_hotel_id: result.hotelId,
+    p_booking_id: bookingId,
+    p_transaction_reference: reference,
+    p_amount: amount.value,
+    p_payment_method: method,
+    p_payment_notes: notes
+  });
+
+  const id = typeof paymentId === "string"
+    ? paymentId
+    : paymentId?.record_hotel_payment;
+
+  const payment = isValidUuid(id)
+    ? await getHotelRecord(env, "payments", id, result.hotelId)
+    : null;
+
+  return json({
+    success: true,
+    message: "Payment recorded. Bank transfers and online payments remain pending verification.",
+    payment
+  }, 201, cors);
+}
+
+async function verifyBookingPayment(request, env, cors, user, paymentId) {
+  if (!isValidUuid(paymentId)) {
+    return json({ error: "Invalid payment ID." }, 400, cors);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid payment verification request." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const reference = nullableText(body.verification_reference, 150);
+  if (reference === undefined) {
+    return json({ error: "Invalid verification reference." }, 400, cors);
+  }
+
+  await supabaseUserRpc(request, env, "verify_hotel_payment", {
+    p_hotel_id: result.hotelId,
+    p_payment_id: paymentId,
+    p_verification_reference: reference
+  });
+
+  const payment = await getHotelRecord(env, "payments", paymentId, result.hotelId);
+
+  return json({
+    success: true,
+    message: "Payment verified successfully.",
+    payment
+  }, 200, cors);
+}
+
+async function listFinancialRequests(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const rows = await getRows(env, "financial_action_requests", result.hotelId, {
+    select: "*",
+    order: "created_at.desc",
+    limit: 500
+  });
+
+  return json({ success: true, requests: rows || [] }, 200, cors);
+}
+
+async function createFinancialRequest(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid financial request." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  if (!requireOperationalAccess(result.access)) {
+    return json({ error: "Your hotel licence or free trial has expired." }, 403, cors);
+  }
+
+  const bookingId = cleanText(body.booking_id, 50);
+  const paymentId = body.payment_id ? cleanText(body.payment_id, 50) : null;
+  const requestType = cleanText(body.request_type, 40);
+  const amount = parsePrice(body.requested_amount);
+  const reason = cleanText(body.reason, 1000);
+
+  if (
+    !isValidUuid(bookingId) ||
+    (paymentId && !isValidUuid(paymentId)) ||
+    !["refund", "reversal", "payment_correction", "discount", "unpaid_checkout"].includes(requestType) ||
+    !amount.valid ||
+    amount.value <= 0 ||
+    !validTextField(reason, 5, 1000)
+  ) {
+    return json({ error: "Complete the financial request with valid details." }, 400, cors);
+  }
+
+  const requestId = await supabaseUserRpc(request, env, "request_financial_action", {
+    p_hotel_id: result.hotelId,
+    p_booking_id: bookingId,
+    p_request_type: requestType,
+    p_requested_amount: amount.value,
+    p_reason: reason,
+    p_payment_id: paymentId
+  });
+
+  return json({
+    success: true,
+    message: "Financial action request submitted for management review.",
+    request_id: typeof requestId === "string" ? requestId : requestId?.request_financial_action
+  }, 201, cors);
+}
+
+async function reviewFinancialRequest(request, env, cors, user, requestId) {
+  if (!isValidUuid(requestId)) {
+    return json({ error: "Invalid financial request ID." }, 400, cors);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid review information." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const decision = cleanText(body.decision, 20).toLowerCase();
+  const notes = nullableText(body.review_notes, 1000);
+
+  if (!["approved", "rejected"].includes(decision) || notes === undefined) {
+    return json({ error: "Choose approve or reject and provide valid notes." }, 400, cors);
+  }
+
+  await supabaseUserRpc(request, env, "review_financial_action", {
+    p_hotel_id: result.hotelId,
+    p_request_id: requestId,
+    p_decision: decision,
+    p_review_notes: notes
+  });
+
+  return json({ success: true, message: `Financial request ${decision}.` }, 200, cors);
+}
+
+async function completeFinancialRequest(request, env, cors, user, requestId) {
+  if (!isValidUuid(requestId)) {
+    return json({ error: "Invalid financial request ID." }, 400, cors);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid completion information." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const reference = cleanText(body.completion_reference, 150);
+  const method = nullableText(body.settlement_method, 40);
+
+  if (!reference || method === undefined) {
+    return json({ error: "A completion reference is required." }, 400, cors);
+  }
+
+  await supabaseUserRpc(request, env, "complete_financial_action", {
+    p_hotel_id: result.hotelId,
+    p_request_id: requestId,
+    p_completion_reference: reference,
+    p_settlement_method: method
+  });
+
+  return json({ success: true, message: "Financial action marked as completed." }, 200, cors);
+}
+
+// =====================================================
+// INVENTORY
+// =====================================================
+
+async function listInventory(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const [items, movements] = await Promise.all([
+    getRows(env, "inventory_items", result.hotelId, {
+      select: "*",
+      order: "item_name.asc",
+      limit: 1000
+    }),
+    getRows(env, "inventory_movements", result.hotelId, {
+      select: "*",
+      order: "created_at.desc",
+      limit: 500
+    })
+  ]);
+
+  return json({
+    success: true,
+    items: items || [],
+    movements: movements || []
+  }, 200, cors);
+}
+
+async function createInventoryItem(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid inventory item." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const itemName = cleanText(body.item_name, 150);
+  const category = cleanText(body.category || "General", 80);
+  const unit = cleanText(body.unit || "Units", 40);
+  const quantity = parseQuantity(body.quantity ?? 0, true);
+  const minimum = parseQuantity(body.minimum_quantity ?? 0, true);
+  const cost = parsePrice(body.unit_cost ?? 0);
+  const supplier = nullableText(body.supplier, 150);
+  const description = nullableText(body.description, 1000);
+
+  if (
+    !validTextField(itemName, 2, 150) ||
+    !category ||
+    !unit ||
+    !quantity.valid ||
+    !minimum.valid ||
+    !cost.valid ||
+    supplier === undefined ||
+    description === undefined
+  ) {
+    return json({ error: "Complete the inventory item fields with valid values." }, 400, cors);
+  }
+
+  const item = await insertHotelRecord(env, "inventory_items", {
+    hotel_id: result.hotelId,
+    item_name: itemName,
+    category,
+    unit,
+    quantity: quantity.value,
+    minimum_quantity: minimum.value,
+    unit_cost: cost.value,
+    supplier,
+    description,
+    created_by: user.id
+  });
+
+  return json({ success: true, message: "Inventory item created.", item }, 201, cors);
+}
+
+async function updateInventoryItem(request, env, cors, user, itemId) {
+  if (!isValidUuid(itemId)) return json({ error: "Invalid inventory item ID." }, 400, cors);
+
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid inventory update." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const existing = await getHotelRecord(env, "inventory_items", itemId, result.hotelId);
+  if (!existing) return json({ error: "Inventory item not found." }, 404, cors);
+
+  const updates = {};
+
+  if ("item_name" in body) {
+    const value = cleanText(body.item_name, 150);
+    if (!validTextField(value, 2, 150)) return json({ error: "Invalid item name." }, 400, cors);
+    updates.item_name = value;
+  }
+  if ("category" in body) {
+    const value = cleanText(body.category, 80);
+    if (!value) return json({ error: "Invalid category." }, 400, cors);
+    updates.category = value;
+  }
+  if ("unit" in body) {
+    const value = cleanText(body.unit, 40);
+    if (!value) return json({ error: "Invalid unit." }, 400, cors);
+    updates.unit = value;
+  }
+  if ("minimum_quantity" in body) {
+    const value = parseQuantity(body.minimum_quantity, true);
+    if (!value.valid) return json({ error: "Invalid minimum quantity." }, 400, cors);
+    updates.minimum_quantity = value.value;
+  }
+  if ("unit_cost" in body) {
+    const value = parsePrice(body.unit_cost);
+    if (!value.valid) return json({ error: "Invalid unit cost." }, 400, cors);
+    updates.unit_cost = value.value;
+  }
+  if ("supplier" in body) {
+    const value = nullableText(body.supplier, 150);
+    if (value === undefined) return json({ error: "Invalid supplier." }, 400, cors);
+    updates.supplier = value;
+  }
+  if ("description" in body) {
+    const value = nullableText(body.description, 1000);
+    if (value === undefined) return json({ error: "Invalid description." }, 400, cors);
+    updates.description = value;
+  }
+
+  if (!Object.keys(updates).length) {
+    return json({ error: "No valid inventory changes supplied." }, 400, cors);
+  }
+
+  const item = await patchHotelRecord(env, "inventory_items", itemId, result.hotelId, updates);
+  return json({ success: true, message: "Inventory item updated.", item }, 200, cors);
+}
+
+async function deleteInventoryItem(request, env, cors, user, itemId) {
+  if (!isValidUuid(itemId)) return json({ error: "Invalid inventory item ID." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const existing = await getHotelRecord(env, "inventory_items", itemId, result.hotelId, "id");
+  if (!existing) return json({ error: "Inventory item not found." }, 404, cors);
+
+  await deleteHotelRecord(env, "inventory_items", itemId, result.hotelId);
+  return json({ success: true, message: "Inventory item deleted." }, 200, cors);
+}
+
+// =====================================================
+// MAINTENANCE
+// =====================================================
+
+async function listMaintenanceTasks(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const tasks = await getRows(env, "maintenance_tasks", result.hotelId, {
+    select: "*",
+    order: "created_at.desc",
+    limit: 1000
+  });
+
+  return json({ success: true, tasks: tasks || [] }, 200, cors);
+}
+
+async function createMaintenanceTask(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid maintenance task." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const title = cleanText(body.title, 180);
+  const location = nullableText(body.location, 150);
+  const category = cleanText(body.category || "General", 80);
+  const priority = cleanText(body.priority || "Medium", 20);
+  const technician = nullableText(body.technician, 120);
+  const dueDate = body.due_date === null || body.due_date === ""
+    ? null
+    : cleanText(body.due_date, 10);
+  const description = nullableText(body.description, 2000);
+
+  if (
+    !validTextField(title, 3, 180) ||
+    location === undefined ||
+    !category ||
+    !["Low", "Medium", "High", "Urgent"].includes(priority) ||
+    technician === undefined ||
+    description === undefined ||
+    (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate))
+  ) {
+    return json({ error: "Complete the maintenance task with valid details." }, 400, cors);
+  }
+
+  const task = await insertHotelRecord(env, "maintenance_tasks", {
+    hotel_id: result.hotelId,
+    title,
+    location,
+    category,
+    priority,
+    status: "Pending",
+    technician,
+    due_date: dueDate,
+    description,
+    created_by: user.id
+  });
+
+  return json({ success: true, message: "Maintenance task created.", task }, 201, cors);
+}
+
+async function updateMaintenanceTask(request, env, cors, user, taskId) {
+  if (!isValidUuid(taskId)) return json({ error: "Invalid maintenance task ID." }, 400, cors);
+
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid maintenance update." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const existing = await getHotelRecord(env, "maintenance_tasks", taskId, result.hotelId);
+  if (!existing) return json({ error: "Maintenance task not found." }, 404, cors);
+
+  const updates = {};
+
+  if ("title" in body) {
+    const value = cleanText(body.title, 180);
+    if (!validTextField(value, 3, 180)) return json({ error: "Invalid task title." }, 400, cors);
+    updates.title = value;
+  }
+  if ("location" in body) {
+    const value = nullableText(body.location, 150);
+    if (value === undefined) return json({ error: "Invalid task location." }, 400, cors);
+    updates.location = value;
+  }
+  if ("category" in body) {
+    const value = cleanText(body.category, 80);
+    if (!value) return json({ error: "Invalid task category." }, 400, cors);
+    updates.category = value;
+  }
+  if ("priority" in body) {
+    if (!["Low", "Medium", "High", "Urgent"].includes(body.priority)) {
+      return json({ error: "Invalid task priority." }, 400, cors);
+    }
+    updates.priority = body.priority;
+  }
+  if ("status" in body) {
+    if (!["Pending", "In Progress", "Completed", "Cancelled"].includes(body.status)) {
+      return json({ error: "Invalid task status." }, 400, cors);
+    }
+    updates.status = body.status;
+    updates.completed_at = body.status === "Completed" ? new Date().toISOString() : null;
+  }
+  if ("technician" in body) {
+    const value = nullableText(body.technician, 120);
+    if (value === undefined) return json({ error: "Invalid technician." }, 400, cors);
+    updates.technician = value;
+  }
+  if ("due_date" in body) {
+    const value = body.due_date === null || body.due_date === ""
+      ? null
+      : cleanText(body.due_date, 10);
+    if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return json({ error: "Invalid due date." }, 400, cors);
+    }
+    updates.due_date = value;
+  }
+  if ("description" in body) {
+    const value = nullableText(body.description, 2000);
+    if (value === undefined) return json({ error: "Invalid task description." }, 400, cors);
+    updates.description = value;
+  }
+
+  if (!Object.keys(updates).length) {
+    return json({ error: "No valid maintenance changes supplied." }, 400, cors);
+  }
+
+  const task = await patchHotelRecord(env, "maintenance_tasks", taskId, result.hotelId, updates);
+  return json({ success: true, message: "Maintenance task updated.", task }, 200, cors);
+}
+
+async function deleteMaintenanceTask(request, env, cors, user, taskId) {
+  if (!isValidUuid(taskId)) return json({ error: "Invalid maintenance task ID." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const existing = await getHotelRecord(env, "maintenance_tasks", taskId, result.hotelId, "id");
+  if (!existing) return json({ error: "Maintenance task not found." }, 404, cors);
+
+  await deleteHotelRecord(env, "maintenance_tasks", taskId, result.hotelId);
+  return json({ success: true, message: "Maintenance task deleted." }, 200, cors);
+}
+
+// =====================================================
+// RESTAURANT MENU AND ORDERS
+// =====================================================
+
+async function listRestaurant(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const [menu, orders, orderItems] = await Promise.all([
+    getRows(env, "restaurant_menu_items", result.hotelId, {
+      select: "*",
+      order: "category.asc,name.asc",
+      limit: 1000
+    }),
+    getRows(env, "restaurant_orders", result.hotelId, {
+      select: "*",
+      order: "created_at.desc",
+      limit: 500
+    }),
+    getRows(env, "restaurant_order_items", result.hotelId, {
+      select: "*",
+      limit: 2000
+    })
+  ]);
+
+  const enrichedOrders = (orders || []).map(order => ({
+    ...order,
+    items: (orderItems || []).filter(item => item.order_id === order.id)
+  }));
+
+  return json({
+    success: true,
+    menu: menu || [],
+    orders: enrichedOrders
+  }, 200, cors);
+}
+
+async function createMenuItem(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid menu item." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const name = cleanText(body.name, 150);
+  const category = cleanText(body.category || "General", 80);
+  const description = nullableText(body.description, 1000);
+  const price = parsePrice(body.price);
+
+  if (
+    !validTextField(name, 2, 150) ||
+    !category ||
+    description === undefined ||
+    !price.valid
+  ) {
+    return json({ error: "Complete the menu item fields with valid values." }, 400, cors);
+  }
+
+  const item = await insertHotelRecord(env, "restaurant_menu_items", {
+    hotel_id: result.hotelId,
+    name,
+    category,
+    description,
+    price: price.value,
+    is_available: body.is_available !== false
+  });
+
+  return json({ success: true, message: "Menu item created.", item }, 201, cors);
+}
+
+async function updateMenuItem(request, env, cors, user, itemId) {
+  if (!isValidUuid(itemId)) return json({ error: "Invalid menu item ID." }, 400, cors);
+
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid menu item update." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const existing = await getHotelRecord(env, "restaurant_menu_items", itemId, result.hotelId);
+  if (!existing) return json({ error: "Menu item not found." }, 404, cors);
+
+  const updates = {};
+
+  if ("name" in body) {
+    const value = cleanText(body.name, 150);
+    if (!validTextField(value, 2, 150)) return json({ error: "Invalid menu item name." }, 400, cors);
+    updates.name = value;
+  }
+  if ("category" in body) {
+    const value = cleanText(body.category, 80);
+    if (!value) return json({ error: "Invalid menu category." }, 400, cors);
+    updates.category = value;
+  }
+  if ("description" in body) {
+    const value = nullableText(body.description, 1000);
+    if (value === undefined) return json({ error: "Invalid menu description." }, 400, cors);
+    updates.description = value;
+  }
+  if ("price" in body) {
+    const value = parsePrice(body.price);
+    if (!value.valid) return json({ error: "Invalid menu price." }, 400, cors);
+    updates.price = value.value;
+  }
+  if ("is_available" in body) {
+    if (typeof body.is_available !== "boolean") {
+      return json({ error: "Availability must be true or false." }, 400, cors);
+    }
+    updates.is_available = body.is_available;
+  }
+
+  if (!Object.keys(updates).length) {
+    return json({ error: "No valid menu item changes supplied." }, 400, cors);
+  }
+
+  const item = await patchHotelRecord(env, "restaurant_menu_items", itemId, result.hotelId, updates);
+  return json({ success: true, message: "Menu item updated.", item }, 200, cors);
+}
+
+async function updateRestaurantOrder(request, env, cors, user, orderId) {
+  if (!isValidUuid(orderId)) return json({ error: "Invalid restaurant order ID." }, 400, cors);
+
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid restaurant order update." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const existing = await getHotelRecord(env, "restaurant_orders", orderId, result.hotelId);
+  if (!existing) return json({ error: "Restaurant order not found." }, 404, cors);
+
+  const updates = {};
+
+  if ("status" in body) {
+    if (!["Pending", "Preparing", "Ready", "Served", "Cancelled"].includes(body.status)) {
+      return json({ error: "Invalid restaurant order status." }, 400, cors);
+    }
+    updates.status = body.status;
+  }
+
+  if ("payment_status" in body) {
+    if (!["Unpaid", "Paid"].includes(body.payment_status)) {
+      return json({ error: "Invalid order payment status." }, 400, cors);
+    }
+    if (body.payment_status === "Paid") {
+      const method = cleanText(body.payment_method, 30);
+      if (!["Cash", "POS", "Bank Transfer", "Room Charge"].includes(method)) {
+        return json({ error: "Select a valid restaurant payment method." }, 400, cors);
+      }
+      updates.payment_method = method;
+    }
+    updates.payment_status = body.payment_status;
+  }
+
+  if ("notes" in body) {
+    const value = nullableText(body.notes, 1000);
+    if (value === undefined) return json({ error: "Invalid order notes." }, 400, cors);
+    updates.notes = value;
+  }
+
+  if (!Object.keys(updates).length) {
+    return json({ error: "No valid restaurant order changes supplied." }, 400, cors);
+  }
+
+  const order = await patchHotelRecord(env, "restaurant_orders", orderId, result.hotelId, updates);
+  return json({ success: true, message: "Restaurant order updated.", order }, 200, cors);
+}
+
+// =====================================================
+// HOTEL SETTINGS
+// =====================================================
+
+async function getHotelSettings(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const query = new URLSearchParams({
+    hotel_id: `eq.${result.hotelId}`,
+    select: "*",
+    limit: "1"
+  });
+
+  const rows = await supabaseAdminRequest(env, `hotel_settings?${query}`);
+
+  return json({
+    success: true,
+    settings: rows?.[0] || {
+      hotel_id: result.hotelId,
+      profile: {},
+      preferences: {
+        checkIn: "14:00",
+        checkOut: "12:00",
+        currency: "NGN",
+        timezone: "Africa/Lagos",
+        dateFormat: "DD/MM/YYYY",
+        language: "English"
+      },
+      notification_preferences: {
+        booking: true,
+        payments: true,
+        housekeeping: true,
+        staff: false,
+        system: true,
+        marketing: false
+      },
+      security_preferences: {
+        loginAlerts: true,
+        sessionReminder: true
+      }
+    }
+  }, 200, cors);
+}
+
+async function updateHotelSettings(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid hotel settings." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const allowed = [
+    "profile",
+    "preferences",
+    "notification_preferences",
+    "security_preferences"
+  ];
+
+  const updates = {};
+  for (const key of allowed) {
+    if (key in body) {
+      if (!isPlainObject(body[key])) {
+        return json({ error: `Invalid ${key.replaceAll("_", " ")}.` }, 400, cors);
+      }
+      updates[key] = body[key];
+    }
+  }
+
+  if (!Object.keys(updates).length) {
+    return json({ error: "No valid settings were supplied." }, 400, cors);
+  }
+
+  updates.hotel_id = result.hotelId;
+  updates.updated_by = user.id;
+
+  const saved = await supabaseAdminRequest(
+    env,
+    "hotel_settings?on_conflict=hotel_id",
+    {
+      method: "POST",
+      prefer: "resolution=merge-duplicates,return=representation",
+      body: updates
+    }
+  );
+
+  return json({
+    success: true,
+    message: "Hotel settings saved.",
+    settings: saved?.[0] || null
+  }, 200, cors);
+}
+
+// =====================================================
+// NOTIFICATIONS
+// =====================================================
+
+async function listNotifications(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const query = new URLSearchParams({
+    hotel_id: `eq.${result.hotelId}`,
+    or: `(recipient_user_id.is.null,recipient_user_id.eq.${user.id})`,
+    select: "*",
+    order: "created_at.desc",
+    limit: "200"
+  });
+
+  const rows = await supabaseAdminRequest(env, `hotel_notifications?${query}`);
+
+  return json({
+    success: true,
+    notifications: rows || [],
+    unread_count: (rows || []).filter(item => !item.is_read).length
+  }, 200, cors);
+}
+
+async function markNotificationRead(request, env, cors, user, notificationId) {
+  if (!isValidUuid(notificationId)) {
+    return json({ error: "Invalid notification ID." }, 400, cors);
+  }
+
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const query = new URLSearchParams({
+    id: `eq.${notificationId}`,
+    hotel_id: `eq.${result.hotelId}`,
+    or: `(recipient_user_id.is.null,recipient_user_id.eq.${user.id})`
+  });
+
+  const rows = await supabaseAdminRequest(env, `hotel_notifications?${query}`, {
+    method: "PATCH",
+    prefer: "return=representation",
+    body: { is_read: true }
+  });
+
+  if (!rows?.length) return json({ error: "Notification not found." }, 404, cors);
+
+  return json({ success: true, notification: rows[0] }, 200, cors);
+}
+
+async function createNotification(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid notification." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const title = cleanText(body.title, 180);
+  const message = cleanText(body.message, 2000);
+  const type = cleanText(body.notification_type || "system", 60);
+  const recipient = body.recipient_user_id
+    ? cleanText(body.recipient_user_id, 50)
+    : null;
+
+  if (
+    !validTextField(title, 2, 180) ||
+    !validTextField(message, 1, 2000) ||
+    (recipient && !isValidUuid(recipient))
+  ) {
+    return json({ error: "Enter a valid notification title, message and recipient." }, 400, cors);
+  }
+
+  const notification = await insertHotelRecord(env, "hotel_notifications", {
+    hotel_id: result.hotelId,
+    recipient_user_id: recipient,
+    notification_type: type,
+    title,
+    message,
+    is_read: false
+  });
+
+  return json({ success: true, notification }, 201, cors);
+}
+
+// =====================================================
+// CUSTOM HOTEL ROLES
+// =====================================================
+
+async function listCustomRoles(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  if (!requireManagementRole(result.access)) {
+    return json({ error: "Only owners and managers can view custom roles." }, 403, cors);
+  }
+
+  const roles = await getRows(env, "hotel_custom_roles", result.hotelId, {
+    select: "*",
+    order: "role_name.asc",
+    limit: 200
+  });
+
+  return json({ success: true, roles: roles || [] }, 200, cors);
+}
+
+async function createCustomRole(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid custom role." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const roleName = cleanText(body.role_name, 80);
+  const description = nullableText(body.description, 500);
+  const permissions = body.permissions;
+
+  if (
+    !validTextField(roleName, 2, 80) ||
+    description === undefined ||
+    !Array.isArray(permissions) ||
+    permissions.length > 100 ||
+    permissions.some(value => typeof value !== "string" || value.length > 100)
+  ) {
+    return json({ error: "Enter a valid role name, description and permissions list." }, 400, cors);
+  }
+
+  const role = await insertHotelRecord(env, "hotel_custom_roles", {
+    hotel_id: result.hotelId,
+    role_name: roleName,
+    description,
+    permissions,
+    is_system: false,
+    created_by: user.id
+  });
+
+  return json({ success: true, message: "Custom role created.", role }, 201, cors);
+}
+
+// =====================================================
+// REPORTS AND ANALYTICS
+// =====================================================
+
+async function getHotelReports(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  const [bookings, payments, rooms, guests, inventory, maintenance, orders] =
+    await Promise.all([
+      getRows(env, "bookings", result.hotelId, { select: "id,status,total_amount,discount_amount,check_in,expected_check_out,created_at", limit: 5000 }),
+      getRows(env, "payments", result.hotelId, { select: "id,amount,verification_status,payment_status,created_at", limit: 5000 }),
+      getRows(env, "rooms", result.hotelId, { select: "id,status", limit: 2000 }),
+      getRows(env, "guests", result.hotelId, { select: "id,created_at", limit: 5000 }),
+      getRows(env, "inventory_items", result.hotelId, { select: "id,quantity,minimum_quantity,unit_cost", limit: 2000 }),
+      getRows(env, "maintenance_tasks", result.hotelId, { select: "id,status,priority", limit: 2000 }),
+      getRows(env, "restaurant_orders", result.hotelId, { select: "id,status,payment_status,subtotal,created_at", limit: 5000 })
+    ]);
+
+  const validBookings = bookings || [];
+  const validPayments = payments || [];
+  const validRooms = rooms || [];
+  const validGuests = guests || [];
+  const validInventory = inventory || [];
+  const validMaintenance = maintenance || [];
+  const validOrders = orders || [];
+
+  const verifiedRevenue = validPayments
+    .filter(item =>
+      item.payment_status === "recorded" &&
+      ["verified", "not_required"].includes(item.verification_status)
+    )
+    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+
+  const inventoryValue = validInventory.reduce(
+    (sum, item) => sum + Number(item.quantity || 0) * Number(item.unit_cost || 0),
+    0
+  );
+
+  return json({
+    success: true,
+    generated_at: new Date().toISOString(),
+    summary: {
+      total_bookings: validBookings.length,
+      active_bookings: validBookings.filter(item => ["reserved", "checked_in"].includes(item.status)).length,
+      checked_in: validBookings.filter(item => item.status === "checked_in").length,
+      checked_out: validBookings.filter(item => item.status === "checked_out").length,
+      cancelled_bookings: validBookings.filter(item => item.status === "cancelled").length,
+      total_guests: validGuests.length,
+      total_rooms: validRooms.length,
+      occupied_rooms: validRooms.filter(item => item.status === "occupied").length,
+      available_rooms: validRooms.filter(item => item.status === "available").length,
+      verified_payment_revenue: Math.round(verifiedRevenue * 100) / 100,
+      pending_payment_count: validPayments.filter(item => item.verification_status === "pending").length,
+      inventory_items: validInventory.length,
+      inventory_value: Math.round(inventoryValue * 100) / 100,
+      low_stock_items: validInventory.filter(item => Number(item.quantity) <= Number(item.minimum_quantity)).length,
+      open_maintenance_tasks: validMaintenance.filter(item => ["Pending", "In Progress"].includes(item.status)).length,
+      restaurant_orders: validOrders.length,
+      unpaid_restaurant_orders: validOrders.filter(item => item.payment_status === "Unpaid").length
+    },
+    bookings: validBookings,
+    payments: validPayments,
+    room_status: validRooms,
+    maintenance: validMaintenance,
+    restaurant_orders: validOrders
+  }, 200, cors);
+}
+
 // =====================================================
 // API ROUTER
 // =====================================================
@@ -2129,6 +3590,245 @@ export default {
     const method = request.method.toUpperCase();
 
     try {
+
+      // GUESTS
+      if (pathname === "/api/guests" || pathname.startsWith("/api/guests/")) {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (pathname === "/api/guests") {
+          if (method === "GET") return await listGuests(request, env, cors, auth.user);
+          if (method === "POST") return await createGuest(request, env, cors, auth.user);
+          return json({ error: "Method not allowed for guests." }, 405, cors);
+        }
+
+        return json({ error: "Guest endpoint not found." }, 404, cors);
+      }
+
+      // BOOKINGS AND CHECK-IN / CHECK-OUT
+      if (pathname === "/api/bookings" || pathname.startsWith("/api/bookings/")) {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (pathname === "/api/bookings") {
+          if (method === "GET") return await listBookings(request, env, cors, auth.user);
+          if (method === "POST") return await createBooking(request, env, cors, auth.user);
+          return json({ error: "Method not allowed for bookings." }, 405, cors);
+        }
+
+        const transitionMatch = pathname.match(
+          /^\/api\/bookings\/([0-9a-f-]+)\/(check-in|check-out)$/i
+        );
+
+        if (transitionMatch && method === "POST") {
+          return await bookingTransition(
+            request, env, cors, auth.user, transitionMatch[1],
+            transitionMatch[2].toLowerCase()
+          );
+        }
+
+        return json({ error: "Booking endpoint not found." }, 404, cors);
+      }
+
+      // BOOKING PAYMENTS
+      if (pathname === "/api/payments" || pathname.startsWith("/api/payments/")) {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (pathname === "/api/payments") {
+          if (method === "GET") return await listBookingPayments(request, env, cors, auth.user);
+          if (method === "POST") return await recordBookingPayment(request, env, cors, auth.user);
+          return json({ error: "Method not allowed for payments." }, 405, cors);
+        }
+
+        const verifyMatch = pathname.match(
+          /^\/api\/payments\/([0-9a-f-]+)\/verify$/i
+        );
+
+        if (verifyMatch && method === "POST") {
+          return await verifyBookingPayment(
+            request, env, cors, auth.user, verifyMatch[1]
+          );
+        }
+
+        return json({ error: "Payment endpoint not found." }, 404, cors);
+      }
+
+      // FINANCIAL ACTION APPROVALS
+      if (
+        pathname === "/api/financial-requests" ||
+        pathname.startsWith("/api/financial-requests/")
+      ) {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (pathname === "/api/financial-requests") {
+          if (method === "GET") return await listFinancialRequests(request, env, cors, auth.user);
+          if (method === "POST") return await createFinancialRequest(request, env, cors, auth.user);
+          return json({ error: "Method not allowed for financial requests." }, 405, cors);
+        }
+
+        const reviewMatch = pathname.match(
+          /^\/api\/financial-requests\/([0-9a-f-]+)\/review$/i
+        );
+        if (reviewMatch && method === "POST") {
+          return await reviewFinancialRequest(
+            request, env, cors, auth.user, reviewMatch[1]
+          );
+        }
+
+        const completeMatch = pathname.match(
+          /^\/api\/financial-requests\/([0-9a-f-]+)\/complete$/i
+        );
+        if (completeMatch && method === "POST") {
+          return await completeFinancialRequest(
+            request, env, cors, auth.user, completeMatch[1]
+          );
+        }
+
+        return json({ error: "Financial request endpoint not found." }, 404, cors);
+      }
+
+      // INVENTORY
+      if (pathname === "/api/inventory" || pathname.startsWith("/api/inventory/")) {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (pathname === "/api/inventory") {
+          if (method === "GET") return await listInventory(request, env, cors, auth.user);
+          if (method === "POST") return await createInventoryItem(request, env, cors, auth.user);
+          return json({ error: "Method not allowed for inventory." }, 405, cors);
+        }
+
+        const itemMatch = pathname.match(/^\/api\/inventory\/([0-9a-f-]+)$/i);
+        if (itemMatch) {
+          if (method === "PATCH") {
+            return await updateInventoryItem(
+              request, env, cors, auth.user, itemMatch[1]
+            );
+          }
+          if (method === "DELETE") {
+            return await deleteInventoryItem(
+              request, env, cors, auth.user, itemMatch[1]
+            );
+          }
+        }
+
+        return json({ error: "Inventory endpoint not found." }, 404, cors);
+      }
+
+      // MAINTENANCE
+      if (pathname === "/api/maintenance" || pathname.startsWith("/api/maintenance/")) {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (pathname === "/api/maintenance") {
+          if (method === "GET") return await listMaintenanceTasks(request, env, cors, auth.user);
+          if (method === "POST") return await createMaintenanceTask(request, env, cors, auth.user);
+          return json({ error: "Method not allowed for maintenance." }, 405, cors);
+        }
+
+        const taskMatch = pathname.match(/^\/api\/maintenance\/([0-9a-f-]+)$/i);
+        if (taskMatch) {
+          if (method === "PATCH") {
+            return await updateMaintenanceTask(
+              request, env, cors, auth.user, taskMatch[1]
+            );
+          }
+          if (method === "DELETE") {
+            return await deleteMaintenanceTask(
+              request, env, cors, auth.user, taskMatch[1]
+            );
+          }
+        }
+
+        return json({ error: "Maintenance endpoint not found." }, 404, cors);
+      }
+
+      // RESTAURANT MENU AND ORDER MANAGEMENT
+      if (pathname === "/api/restaurant" || pathname.startsWith("/api/restaurant/")) {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (pathname === "/api/restaurant") {
+          if (method === "GET") return await listRestaurant(request, env, cors, auth.user);
+          return json({ error: "Method not allowed for restaurant." }, 405, cors);
+        }
+
+        if (pathname === "/api/restaurant/menu" && method === "POST") {
+          return await createMenuItem(request, env, cors, auth.user);
+        }
+
+        const menuMatch = pathname.match(/^\/api\/restaurant\/menu\/([0-9a-f-]+)$/i);
+        if (menuMatch && method === "PATCH") {
+          return await updateMenuItem(
+            request, env, cors, auth.user, menuMatch[1]
+          );
+        }
+
+        const orderMatch = pathname.match(/^\/api\/restaurant\/orders\/([0-9a-f-]+)$/i);
+        if (orderMatch && method === "PATCH") {
+          return await updateRestaurantOrder(
+            request, env, cors, auth.user, orderMatch[1]
+          );
+        }
+
+        return json({ error: "Restaurant endpoint not found." }, 404, cors);
+      }
+
+      // HOTEL SETTINGS
+      if (pathname === "/api/settings") {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (method === "GET") return await getHotelSettings(request, env, cors, auth.user);
+        if (method === "PATCH" || method === "POST") {
+          return await updateHotelSettings(request, env, cors, auth.user);
+        }
+
+        return json({ error: "Method not allowed for hotel settings." }, 405, cors);
+      }
+
+      // NOTIFICATIONS
+      if (pathname === "/api/notifications" || pathname.startsWith("/api/notifications/")) {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (pathname === "/api/notifications") {
+          if (method === "GET") return await listNotifications(request, env, cors, auth.user);
+          if (method === "POST") return await createNotification(request, env, cors, auth.user);
+          return json({ error: "Method not allowed for notifications." }, 405, cors);
+        }
+
+        const notificationMatch = pathname.match(
+          /^\/api\/notifications\/([0-9a-f-]+)\/read$/i
+        );
+        if (notificationMatch && method === "PATCH") {
+          return await markNotificationRead(
+            request, env, cors, auth.user, notificationMatch[1]
+          );
+        }
+
+        return json({ error: "Notification endpoint not found." }, 404, cors);
+      }
+
+      // CUSTOM HOTEL ROLES
+      if (pathname === "/api/custom-roles") {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (method === "GET") return await listCustomRoles(request, env, cors, auth.user);
+        if (method === "POST") return await createCustomRole(request, env, cors, auth.user);
+        return json({ error: "Method not allowed for custom roles." }, 405, cors);
+      }
+
+      // REPORTS AND ANALYTICS
+      if (pathname === "/api/reports" && method === "GET") {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+        return await getHotelReports(request, env, cors, auth.user);
+      }
+
       // HEALTH CHECK
       if (pathname === "/api/health" && method === "GET") {
         const required = missingEnvironment(env, [
