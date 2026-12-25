@@ -7,7 +7,7 @@ import {
   Filter, Mail, Phone, Building2, X,
   Sparkles, LockKeyhole, RefreshCw, MoreHorizontal,
   Pencil, Ban, CheckCircle2, AlertCircle,
-  Send, ChevronDown, UserRound, CalendarDays
+  Send, ChevronDown, CalendarDays
 } from "lucide-react";
 
 import {
@@ -31,11 +31,6 @@ const DEPARTMENTS = [
   "Other"
 ];
 
-const ACCESS_ROLES = [
-  { value: "manager", label: "Hotel Manager" },
-  { value: "receptionist", label: "Receptionist" }
-];
-
 const EMPTY_FORM = {
   full_name: "",
   email: "",
@@ -46,12 +41,7 @@ const EMPTY_FORM = {
 };
 
 function getStaffName(person) {
-  return (
-    person.staff_name ||
-    person.full_name ||
-    person.name ||
-    "Unnamed employee"
-  );
+  return person.staff_name || person.full_name || person.name || "Unnamed employee";
 }
 
 function getStaffEmail(person) {
@@ -68,14 +58,10 @@ function getStaffStatus(person) {
 }
 
 function getInvitationStatus(person) {
-  if (
-    person.invitation_accepted === true ||
+  return person.invitation_accepted === true ||
     person.invitation_accepted === "true"
-  ) {
-    return "Accepted";
-  }
-
-  return "Pending";
+    ? "Accepted"
+    : "Pending";
 }
 
 function getStaffDepartment(person) {
@@ -92,9 +78,7 @@ function getStaffJobTitle(person) {
 
 function formatDate(value) {
   if (!value) return "—";
-
   const date = new Date(value);
-
   if (Number.isNaN(date.getTime())) return "—";
 
   return date.toLocaleDateString("en-NG", {
@@ -130,12 +114,10 @@ export default function Staff() {
   const [revokeReason, setRevokeReason] = useState("");
 
   const hotel = workspace?.hotel || null;
-  const hotelId = hotel?.id || null;
+  const hotelId = hotel?.id || workspace?.workspaces?.[0]?.hotel?.id || null;
 
   const membershipRole =
-    workspace?.membership?.role ||
-    workspace?.role ||
-    "";
+    workspace?.membership?.role || workspace?.role || "";
 
   const canManageStaff = ["owner", "manager"].includes(
     String(membershipRole).toLowerCase()
@@ -145,11 +127,8 @@ export default function Staff() {
     String(membershipRole).toLowerCase() === "owner";
 
   const loadStaff = useCallback(async (silent = false) => {
-    if (silent) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
+    if (silent) setRefreshing(true);
+    else setLoading(true);
 
     setError("");
 
@@ -199,11 +178,10 @@ export default function Staff() {
 
   useEffect(() => {
     loadStaff();
-  }, []);
+  }, [loadStaff]);
 
   useEffect(() => {
     if (!notice) return undefined;
-
     const timeout = setTimeout(() => setNotice(null), 4500);
     return () => clearTimeout(timeout);
   }, [notice]);
@@ -245,18 +223,12 @@ export default function Staff() {
     person => getStaffStatus(person) === "active"
   ).length;
 
-  const suspendedCount = staff.filter(
-    person => getStaffStatus(person) === "suspended"
-  ).length;
-
   const pendingCount = staff.filter(
     person => getInvitationStatus(person) === "Pending"
   ).length;
 
   const departmentCount = new Set(
-    staff
-      .map(getStaffDepartment)
-      .filter(value => value && value !== "Other")
+    staff.map(getStaffDepartment).filter(value => value && value !== "Other")
   ).size;
 
   const stats = [
@@ -291,10 +263,7 @@ export default function Staff() {
   ];
 
   function openInviteModal() {
-    setForm({
-      ...EMPTY_FORM,
-      role: canCreateManager ? "receptionist" : "receptionist"
-    });
+    setForm({ ...EMPTY_FORM, role: "receptionist" });
     setEditingStaff(null);
     setShowInvite(true);
   }
@@ -314,17 +283,13 @@ export default function Staff() {
 
   function closeModal() {
     if (saving) return;
-
     setShowInvite(false);
     setEditingStaff(null);
     setForm(EMPTY_FORM);
   }
 
   function updateForm(field, value) {
-    setForm(previous => ({
-      ...previous,
-      [field]: value
-    }));
+    setForm(previous => ({ ...previous, [field]: value }));
   }
 
   async function handleSubmit(event) {
@@ -338,7 +303,7 @@ export default function Staff() {
       return;
     }
 
-    if (!form.full_name.trim() || !form.email.trim()) {
+    if (!editingStaff && (!form.full_name.trim() || !form.email.trim())) {
       setNotice({
         type: "error",
         message: "Employee name and email are required."
@@ -346,10 +311,7 @@ export default function Staff() {
       return;
     }
 
-    if (
-      form.role === "manager" &&
-      !canCreateManager
-    ) {
+    if (form.role === "manager" && !canCreateManager) {
       setNotice({
         type: "error",
         message: "Only the hotel owner can assign manager access."
@@ -362,13 +324,16 @@ export default function Staff() {
     try {
       if (editingStaff) {
         const membershipId =
-          editingStaff.membership_id ||
-          editingStaff.id;
+          editingStaff.membership_id || editingStaff.id;
+
+        if (!membershipId) {
+          throw new Error("Staff membership ID could not be identified.");
+        }
 
         await updateHotelStaff(membershipId, {
           role: form.role,
           status: editingStaff.staff_status || editingStaff.status || "active"
-        });
+        }, hotelId);
 
         setNotice({
           type: "success",
@@ -404,16 +369,31 @@ export default function Staff() {
   }
 
   async function handleStatusChange(person, nextStatus) {
-    const membershipId =
-      person.membership_id || person.id;
+    const membershipId = person.membership_id || person.id;
 
-    if (!membershipId) return;
+    if (!hotelId) {
+      setNotice({
+        type: "error",
+        message: "Your hotel workspace could not be identified."
+      });
+      return;
+    }
+
+    if (!membershipId) {
+      setNotice({
+        type: "error",
+        message: "Staff membership ID could not be identified."
+      });
+      return;
+    }
+
+    setSaving(true);
 
     try {
       await updateHotelStaff(membershipId, {
         role: person.staff_role || person.role || "receptionist",
         status: nextStatus
-      });
+      }, hotelId);
 
       setNotice({
         type: "success",
@@ -429,6 +409,8 @@ export default function Staff() {
         type: "error",
         message: getErrorMessage(err)
       });
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -437,6 +419,22 @@ export default function Staff() {
 
     const membershipId =
       showRevoke.membership_id || showRevoke.id;
+
+    if (!hotelId) {
+      setNotice({
+        type: "error",
+        message: "Your hotel workspace could not be identified."
+      });
+      return;
+    }
+
+    if (!membershipId) {
+      setNotice({
+        type: "error",
+        message: "Staff membership ID could not be identified."
+      });
+      return;
+    }
 
     if (!revokeReason.trim() || revokeReason.trim().length < 5) {
       setNotice({
@@ -449,7 +447,7 @@ export default function Staff() {
     setSaving(true);
 
     try {
-      await revokeHotelStaff(membershipId, revokeReason);
+      await revokeHotelStaff(membershipId, revokeReason, hotelId);
 
       setNotice({
         type: "success",
@@ -501,9 +499,7 @@ export default function Staff() {
             HOTEL OPERATIONS / HUMAN RESOURCES
           </span>
           <h1>Staff Management</h1>
-          <p>
-            Organise your hotel team, responsibilities and workforce.
-          </p>
+          <p>Organise your hotel team, responsibilities and workforce.</p>
         </div>
 
         <div className="staff-header-actions">
@@ -520,10 +516,7 @@ export default function Staff() {
           </button>
 
           {canManageStaff && (
-            <button
-              className="staff-add-button"
-              onClick={openInviteModal}
-            >
+            <button className="staff-add-button" onClick={openInviteModal}>
               <UserPlus size={17} />
               Add Employee
             </button>
@@ -537,9 +530,7 @@ export default function Staff() {
           <h2>
             Great hospitality starts with <strong>great people.</strong>
           </h2>
-          <p>
-            Keep your workforce organised and every department connected.
-          </p>
+          <p>Keep your workforce organised and every department connected.</p>
           <div className="staff-banner-tag">
             <Sparkles size={15} />
             PEOPLE POWERING HOSPITALITY
@@ -653,13 +644,11 @@ export default function Staff() {
             <div className="staff-empty-icon">
               <Users size={34} />
             </div>
-
             <h3>
               {search || department !== "all" || statusFilter !== "all"
                 ? "No matching staff members"
                 : "Your team directory is waiting"}
             </h3>
-
             <p>
               {search || department !== "all" || statusFilter !== "all"
                 ? "Try changing your search or filters."
@@ -668,14 +657,14 @@ export default function Staff() {
 
             {!search && department === "all" &&
               statusFilter === "all" && canManageStaff && (
-              <button
-                className="staff-empty-button"
-                onClick={openInviteModal}
-              >
-                <UserPlus size={16} />
-                Add your first employee
-              </button>
-            )}
+                <button
+                  className="staff-empty-button"
+                  onClick={openInviteModal}
+                >
+                  <UserPlus size={16} />
+                  Add your first employee
+                </button>
+              )}
           </div>
         ) : (
           <div className="staff-table-wrap">
@@ -710,7 +699,9 @@ export default function Staff() {
                           </div>
                           <div>
                             <strong>{getStaffName(person)}</strong>
-                            <small>{getStaffJobTitle(person) || "Hotel employee"}</small>
+                            <small>
+                              {getStaffJobTitle(person) || "Hotel employee"}
+                            </small>
                           </div>
                         </div>
                       </td>
@@ -723,9 +714,13 @@ export default function Staff() {
                       <td>{getStaffDepartment(person)}</td>
                       <td>
                         <div className="staff-contact-cell">
-                          <span><Mail size={13} /> {getStaffEmail(person) || "—"}</span>
+                          <span>
+                            <Mail size={13} /> {getStaffEmail(person) || "—"}
+                          </span>
                           {getStaffPhone(person) && (
-                            <span><Phone size={13} /> {getStaffPhone(person)}</span>
+                            <span>
+                              <Phone size={13} /> {getStaffPhone(person)}
+                            </span>
                           )}
                         </div>
                       </td>
@@ -800,7 +795,6 @@ export default function Staff() {
                 <div className="staff-department-icon">
                   <Icon size={20} />
                 </div>
-
                 <div>
                   <h3>{item.name}</h3>
                   <p>{item.description}</p>
@@ -868,7 +862,9 @@ export default function Staff() {
                 {editingStaff ? "EMPLOYEE SETTINGS" : "TEAM ONBOARDING"}
               </span>
 
-              <h2>{editingStaff ? "Update staff access" : "Invite a new employee"}</h2>
+              <h2>
+                {editingStaff ? "Update staff access" : "Invite a new employee"}
+              </h2>
               <p>
                 {editingStaff
                   ? "Update this employee's hotel access role."
@@ -1055,6 +1051,7 @@ export default function Staff() {
                   {getStaffStatus(selectedStaff) === "active" ? (
                     <button
                       onClick={() => handleStatusChange(selectedStaff, "suspended")}
+                      disabled={saving}
                     >
                       <Ban size={17} />
                       <span>Suspend employee access</span>
@@ -1062,6 +1059,7 @@ export default function Staff() {
                   ) : getStaffStatus(selectedStaff) === "suspended" ? (
                     <button
                       onClick={() => handleStatusChange(selectedStaff, "active")}
+                      disabled={saving}
                     >
                       <CheckCircle2 size={17} />
                       <span>Reactivate employee access</span>
