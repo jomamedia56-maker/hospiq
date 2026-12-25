@@ -3137,6 +3137,141 @@ async function deleteMaintenanceTask(request, env, cors, user, taskId) {
 }
 
 // =====================================================
+// EXPENSES MANAGEMENT
+// =====================================================
+
+const EXPENSE_CATEGORIES = [
+  "Utilities",
+  "Staff Salaries",
+  "Food & Beverages",
+  "Cleaning & Laundry",
+  "Maintenance",
+  "Repairs",
+  "Transportation",
+  "Marketing",
+  "Supplies",
+  "Internet & Communication",
+  "Security",
+  "Other"
+];
+
+const EXPENSE_PAYMENT_METHODS = [
+  "Cash",
+  "Bank Transfer",
+  "POS",
+  "Card",
+  "Other"
+];
+
+function isValidDateOnly(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+async function listExpenses(request, env, cors, user) {
+  const result = await getModuleAccess(request, env, cors, user);
+  if (result.error) return result.error;
+
+  // Financial records are restricted to owners and managers. Read-only access
+  // remains available after trial expiry so historical records are preserved.
+  const permissionError = requireModuleManager(result.access, cors, false);
+  if (permissionError) return permissionError;
+
+  const expenses = await getRows(env, "hotel_expenses", result.hotelId, {
+    select: "id,hotel_id,title,category,description,amount,payment_method,expense_date,created_by,created_at,updated_at",
+    order: "expense_date.desc,created_at.desc",
+    limit: 2000
+  });
+
+  return json({
+    success: true,
+    expenses: expenses || [],
+    count: (expenses || []).length
+  }, 200, cors);
+}
+
+async function createExpense(request, env, cors, user) {
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid expense information." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const title = cleanText(body.title || body.expense_name || body.name || body.description, 180);
+  const category = cleanText(body.category, 80);
+  const description = nullableText(body.description, 1000);
+  const amount = parsePrice(body.amount);
+  const paymentMethod = cleanText(body.payment_method, 40);
+  const expenseDate = cleanText(body.expense_date || body.date, 10);
+
+  if (
+    !validTextField(title, 2, 180) ||
+    !EXPENSE_CATEGORIES.includes(category) ||
+    description === undefined ||
+    !amount.valid || amount.value <= 0 ||
+    !EXPENSE_PAYMENT_METHODS.includes(paymentMethod) ||
+    !isValidDateOnly(expenseDate)
+  ) {
+    return json({
+      error: "Enter a valid expense title, category, amount, payment method and date."
+    }, 400, cors);
+  }
+
+  const expense = await insertHotelRecord(env, "hotel_expenses", {
+    hotel_id: result.hotelId,
+    title,
+    category,
+    description,
+    amount: amount.value,
+    payment_method: paymentMethod,
+    expense_date: expenseDate,
+    created_by: user.id
+  });
+
+  return json({
+    success: true,
+    message: "Expense recorded successfully.",
+    expense
+  }, 201, cors);
+}
+
+async function deleteExpense(request, env, cors, user, expenseId) {
+  if (!isValidUuid(expenseId)) {
+    return json({ error: "Invalid expense ID." }, 400, cors);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body) return json({ error: "Invalid expense deletion request." }, 400, cors);
+
+  const result = await getModuleAccess(request, env, cors, user, body);
+  if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors);
+  if (permissionError) return permissionError;
+
+  const existing = await getHotelRecord(
+    env, "hotel_expenses", expenseId, result.hotelId, "id"
+  );
+
+  if (!existing) {
+    return json({ error: "Expense record not found." }, 404, cors);
+  }
+
+  await deleteHotelRecord(env, "hotel_expenses", expenseId, result.hotelId);
+
+  return json({
+    success: true,
+    message: "Expense record deleted successfully."
+  }, 200, cors);
+}
+
+// =====================================================
 // RESTAURANT MENU AND ORDERS
 // =====================================================
 
@@ -3883,6 +4018,27 @@ export default {
         }
 
         return json({ error: "Maintenance endpoint not found." }, 404, cors);
+      }
+
+      // EXPENSES MANAGEMENT
+      if (pathname === "/api/expenses" || pathname.startsWith("/api/expenses/")) {
+        const auth = await moduleRouteAuth(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (pathname === "/api/expenses") {
+          if (method === "GET") return await listExpenses(request, env, cors, auth.user);
+          if (method === "POST") return await createExpense(request, env, cors, auth.user);
+          return json({ error: "Method not allowed for expenses." }, 405, cors);
+        }
+
+        const expenseMatch = pathname.match(/^\/api\/expenses\/([0-9a-f-]+)$/i);
+        if (expenseMatch && method === "DELETE") {
+          return await deleteExpense(
+            request, env, cors, auth.user, expenseMatch[1]
+          );
+        }
+
+        return json({ error: "Expense endpoint not found." }, 404, cors);
       }
 
       // RESTAURANT MENU AND ORDER MANAGEMENT
