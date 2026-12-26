@@ -2325,6 +2325,84 @@ async function submitLicensePayment(request, env, cors) {
 // =====================================================
 // SUPER ADMIN PLATFORM CONTROL APIs
 // =====================================================
+
+// =====================================================
+// SUPER ADMIN: WEBSITE CMS, EMAILS, ANNOUNCEMENTS, AUDIT
+// =====================================================
+async function adminContent(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors);
+  if (auth.error) return auth.error;
+  if (request.method === "GET") {
+    const [draftRows, publishedRows] = await Promise.all([
+      supabaseAdminRequest(env, "platform_content?content_key=eq.homepage_draft&select=content,is_published,updated_at&limit=1"),
+      supabaseAdminRequest(env, "platform_content?content_key=eq.homepage&select=content,is_published,updated_at&limit=1")
+    ]);
+    const row = draftRows?.[0] || publishedRows?.[0] || null;
+    return json({ success: true, content: row?.content || {}, is_published: !!publishedRows?.[0]?.is_published, has_draft: !!draftRows?.[0], updated_at: row?.updated_at || null }, 200, cors);
+  }
+  const body = await readJsonBody(request);
+  if (!body || body.page_slug !== "home" || !body.content || typeof body.content !== "object" || Array.isArray(body.content)) return json({ error: "Invalid homepage content." }, 400, cors);
+  const contentText = JSON.stringify(body.content);
+  if (contentText.length > 60000) return json({ error: "Homepage content is too large (maximum 60 KB)." }, 413, cors);
+  const publish = body.is_published === true;
+  const contentKey = publish ? "homepage" : "homepage_draft";
+  const existing = await supabaseAdminRequest(env, `platform_content?content_key=eq.${contentKey}&select=content,is_published&limit=1`);
+  const before = existing?.[0] || null;
+  const saved = await supabaseAdminRequest(env, "platform_content?on_conflict=content_key", {
+    method: "POST", prefer: "resolution=merge-duplicates,return=representation",
+    body: { content_key: contentKey, page_slug: "home", section_key: "homepage", content: body.content, is_published: publish, updated_by: auth.user.id, updated_at: new Date().toISOString() }
+  });
+  if (publish) {
+    await supabaseAdminRequest(env, "platform_content?content_key=eq.homepage_draft", { method: "DELETE", prefer: "return=minimal" });
+  }
+  await writePlatformAudit(env, auth.user.id, publish ? "homepage_published" : "homepage_draft_saved", "platform_content", contentKey, publish ? "Published homepage content." : "Saved homepage draft without changing the live homepage.", before, { is_published: publish, content_keys: Object.keys(body.content) });
+  return json({ success: true, content: saved?.[0]?.content || body.content, is_published: publish }, 200, cors);
+}
+async function publicHomepageContent(request, env, cors) {
+  const rows = await supabaseAdminRequest(env, "platform_content?content_key=eq.homepage&is_published=eq.true&select=content&limit=1");
+  return json({ success: true, content: rows?.[0]?.content || null }, 200, cors);
+}
+async function adminEmailTemplates(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors);
+  if (auth.error) return auth.error;
+  if (request.method === "GET") {
+    const templates = await supabaseAdminRequest(env, "platform_email_templates?select=id,template_key,subject,html_body,text_body,is_enabled,updated_at&order=template_key.asc");
+    return json({ success: true, templates: templates || [] }, 200, cors);
+  }
+  const body = await readJsonBody(request);
+  const key = cleanText(body?.template_key, 120);
+  const subject = cleanText(body?.subject, 250);
+  const html = typeof body?.html_body === "string" ? body.html_body : "";
+  if (!key || !subject || !html || html.length > 50000) return json({ error: "A valid template key, subject and HTML body are required (HTML maximum 50 KB)." }, 400, cors);
+  const beforeRows = await supabaseAdminRequest(env, `platform_email_templates?template_key=eq.${encodeURIComponent(key)}&select=id,subject,html_body,is_enabled`);
+  const payload = { template_key: key, subject, html_body: html, text_body: cleanText(body.text_body, 10000), is_enabled: body.is_enabled !== false, updated_by: auth.user.id, updated_at: new Date().toISOString() };
+  const saved = await supabaseAdminRequest(env, "platform_email_templates?on_conflict=template_key", { method: "POST", prefer: "resolution=merge-duplicates,return=representation", body: payload });
+  await writePlatformAudit(env, auth.user.id, "email_template_updated", "email_template", key, `Updated email template ${key}.`, beforeRows?.[0] || null, { subject, is_enabled: payload.is_enabled });
+  return json({ success: true, template: saved?.[0] || payload }, 200, cors);
+}
+async function adminAnnouncements(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors);
+  if (auth.error) return auth.error;
+  if (request.method === "GET") {
+    const rows = await supabaseAdminRequest(env, "platform_announcements?select=id,title,message,audience,status,publish_at,expires_at,created_at,updated_at&order=created_at.desc&limit=200");
+    return json({ success: true, announcements: rows || [] }, 200, cors);
+  }
+  const body = await readJsonBody(request);
+  const title = cleanText(body?.title, 200);
+  const message = cleanText(body?.message, 10000);
+  const audience = ["all","owners","managers","receptionists"].includes(body?.audience) ? body.audience : "all";
+  if (!title || !message) return json({ error: "Announcement title and message are required." }, 400, cors);
+  const created = await supabaseAdminRequest(env, "platform_announcements", { method: "POST", prefer: "return=representation", body: { title, message, audience, status: "draft", created_by: auth.user.id, updated_by: auth.user.id } });
+  await writePlatformAudit(env, auth.user.id, "announcement_created", "announcement", created?.[0]?.id, `Created announcement draft: ${title}.`, null, { title, audience, status: "draft" });
+  return json({ success: true, announcement: created?.[0] || null }, 201, cors);
+}
+async function adminAudit(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors);
+  if (auth.error) return auth.error;
+  const rows = await supabaseAdminRequest(env, "platform_admin_audit_logs?select=id,actor_id,action,target_type,target_id,summary,created_at&order=created_at.desc&limit=300");
+  return json({ success: true, logs: rows || [] }, 200, cors);
+}
+
 async function writePlatformAudit(env, actorId, action, targetType, targetId, summary, beforeData = null, afterData = null) {
   await supabaseAdminRequest(env, "platform_admin_audit_logs", { method: "POST", prefer: "return=minimal", body: { actor_id: actorId, action, target_type: targetType, target_id: targetId || null, summary, before_data: beforeData, after_data: afterData } });
 }
@@ -5126,14 +5204,25 @@ export default {
         return await getLicensePaymentStatus(request, env, cors);
       }
 
+      // PUBLIC PUBLISHED HOMEPAGE CONTENT (served through Worker; no table access from browser)
+      if (pathname === "/api/public/content/home" && method === "GET") {
+        const missing = missingEnvironment(env, ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]);
+        if (missing.length) return json({ error: "Public content service is not configured." }, 503, cors);
+        return await publicHomepageContent(request, env, cors);
+      }
+
       // SUPER ADMIN PLATFORM CONTROL CENTRE
-      if (pathname.startsWith("/api/admin/") && ["/api/admin/overview", "/api/admin/hotels", "/api/admin/settings", "/api/admin/hotels/control"].includes(pathname)) {
+      if (pathname.startsWith("/api/admin/") && ["/api/admin/overview", "/api/admin/hotels", "/api/admin/settings", "/api/admin/hotels/control", "/api/admin/content", "/api/admin/email-templates", "/api/admin/announcements", "/api/admin/audit"].includes(pathname)) {
         const missing = missingEnvironment(env, ["SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"]);
         if (missing.length) return json({ error: "Super Admin service is not configured." }, 503, cors);
         if (pathname === "/api/admin/overview" && method === "GET") return await adminOverview(request, env, cors);
         if (pathname === "/api/admin/hotels" && method === "GET") return await adminHotels(request, env, cors);
         if (pathname === "/api/admin/settings" && ["GET", "PUT"].includes(method)) return await adminSettings(request, env, cors);
         if (pathname === "/api/admin/hotels/control" && method === "POST") return await adminHotelControl(request, env, cors);
+        if (pathname === "/api/admin/content" && ["GET", "PUT"].includes(method)) return await adminContent(request, env, cors);
+        if (pathname === "/api/admin/email-templates" && ["GET", "PUT"].includes(method)) return await adminEmailTemplates(request, env, cors);
+        if (pathname === "/api/admin/announcements" && ["GET", "POST"].includes(method)) return await adminAnnouncements(request, env, cors);
+        if (pathname === "/api/admin/audit" && method === "GET") return await adminAudit(request, env, cors);
       }
 
       // SUPER ADMIN: LIST PAYMENTS
