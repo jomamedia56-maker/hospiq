@@ -1655,9 +1655,9 @@ async function inviteHotelStaff(request, env, cors, user) {
     }, 400, cors);
   }
 
-  if (phone.length < 7 || department.length < 2 || jobTitle.length < 2) {
+  if ((phone && phone.length < 7) || department.length < 2 || jobTitle.length < 2) {
     return json({
-      error: "Phone, department and job title are required."
+      error: "Enter a valid phone number, department and job title."
     }, 400, cors);
   }
 
