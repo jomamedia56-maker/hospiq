@@ -1544,3 +1544,115 @@
     scroll-behavior: auto !important;
   }
 }
+
+
+/* =========================================
+   TRIAL / LICENCE STATUS BANNER
+========================================= */
+.dashboard-trial-alert {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin: 0 0 22px;
+  padding: 17px 19px;
+  border: 1px solid #f2d38a;
+  border-radius: 18px;
+  background: #fff9e9;
+  color: #744b08;
+}
+
+.dashboard-trial-alert.is-expired {
+  border-color: #f0b8b8;
+  background: #fff1f1;
+  color: #8c2525;
+}
+
+.dashboard-trial-alert-icon {
+  width: 43px;
+  height: 43px;
+  flex: 0 0 43px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: rgba(220, 153, 30, .13);
+}
+
+.dashboard-trial-alert.is-expired .dashboard-trial-alert-icon {
+  background: rgba(190, 45, 45, .10);
+}
+
+.dashboard-trial-alert-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.dashboard-trial-alert-copy strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.dashboard-trial-alert-copy p {
+  margin: 4px 0 0;
+  color: #735f43;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.dashboard-trial-alert.is-expired .dashboard-trial-alert-copy p {
+  color: #805050;
+}
+
+.dashboard-trial-alert-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 11px;
+  background: #173fbd;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.dashboard-trial-alert-action:hover {
+  background: #102f91;
+}
+
+@media (max-width: 640px) {
+  .dashboard-trial-alert {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 11px;
+    padding: 15px;
+  }
+
+  .dashboard-trial-alert-icon {
+    width: 38px;
+    height: 38px;
+    flex-basis: 38px;
+  }
+
+  .dashboard-trial-alert-copy {
+    flex: 1 1 calc(100% - 52px);
+  }
+
+  .dashboard-trial-alert-copy strong {
+    font-size: 13px;
+  }
+
+  .dashboard-trial-alert-copy p {
+    font-size: 11px;
+  }
+
+  .dashboard-trial-alert-action {
+    width: 100%;
+    margin-top: 3px;
+  }
+}

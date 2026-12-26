@@ -245,6 +245,20 @@ export default function Dashboard() {
     hotel.name ||
     "Hotel Workspace";
 
+  // Licence state is calculated by the authenticated Worker and included
+  // in /api/me. Keep the dashboard banner in sync with that server result.
+  const license = workspace?.license || {};
+  const trialExpired =
+    license.status === "expired" ||
+    hotel.license_status === "expired" ||
+    license.trial_expired === true ||
+    hotel.trial_expired === true;
+  const trialing =
+    !trialExpired &&
+    (license.status === "trialing" || hotel.license_status === "trialing");
+  const trialDaysRemaining = Number(
+    license.trial_days_remaining ?? hotel.trial_days_remaining ?? 0
+  );
   const Page = PAGE_COMPONENTS[activePage];
 
   function openPage(page) {
@@ -575,6 +589,40 @@ export default function Dashboard() {
                 <div className="welcome-glow" />
 
               </motion.section>
+
+              {(trialExpired || trialing) && (
+                <section
+                  className={`dashboard-trial-alert ${trialExpired ? "is-expired" : "is-trialing"}`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  <div className="dashboard-trial-alert-icon">
+                    <AlertTriangle size={21} />
+                  </div>
+                  <div className="dashboard-trial-alert-copy">
+                    <strong>
+                      {trialExpired
+                        ? "Your 7-day free trial has ended"
+                        : `Your free trial has ${trialDaysRemaining} ${trialDaysRemaining === 1 ? "day" : "days"} remaining`}
+                    </strong>
+                    <p>
+                      {trialExpired
+                        ? "Your hotel records are safe, but operational features are restricted until your licence is activated."
+                        : "Activate your HOSPIQ licence before your trial ends to continue using all hotel operations."}
+                    </p>
+                  </div>
+                  {roleKey === "owner" && (
+                    <button
+                      type="button"
+                      className="dashboard-trial-alert-action"
+                      onClick={openSubscription}
+                    >
+                      {trialExpired ? "Activate licence" : "View licence"}
+                      <ArrowUpRight size={16} />
+                    </button>
+                  )}
+                </section>
+              )}
 
               <section className="dashboard-hotel-strip">
 
