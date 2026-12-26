@@ -2161,7 +2161,7 @@ async function createLicenseCheckout(request, env, cors) {
   // A legacy manual-transfer record must be resolved by an administrator first.
   const pendingQuery = new URLSearchParams({
     hotel_id: `eq.${hotelId}`, status: "eq.pending",
-    select: "id,payment_reference,transaction_reference,checkout_url,gateway,status,amount_usd,currency,created_at",
+    select: "id,payment_reference,transaction_reference,checkout_url,gateway,created_at",
     order: "created_at.desc", limit: "1"
   });
   let pending = (await supabaseAdminRequest(env, `hotel_license_payments?${pendingQuery}`))?.[0];
@@ -2334,7 +2334,6 @@ async function verifyLicenseCheckoutReturn(request, env, cors) {
   if (auth.error) return auth.error;
   const body = await readJsonBody(request);
   const txRef = cleanText(body?.tx_ref, 120);
-  const redirectStatus = String(body?.status || "").toLowerCase();
   if (!txRef) return json({ error: "Flutterwave payment reference is missing." }, 400, cors);
 
   const paymentQuery = new URLSearchParams({
@@ -2354,49 +2353,7 @@ async function verifyLicenseCheckoutReturn(request, env, cors) {
   const owners = await supabaseAdminRequest(env, `hotel_memberships?${ownerQuery}`);
   if (!owners?.length) return json({ error: "Only the hotel owner can verify this checkout." }, 403, cors);
 
-  let reconciled = await reconcileFlutterwavePayment(env, payment);
-
-  // Flutterwave redirects with status=cancelled/failed when the customer
-  // explicitly cancels or the attempt fails. We still reconcile first so a
-  // successful payment always wins over a browser-supplied redirect status.
-  if (
-    reconciled?.status === "pending" &&
-    ["cancelled", "canceled", "failed"].includes(redirectStatus) &&
-    env.FLW_SECRET_KEY
-  ) {
-    const verifyUrl = new URL("https://api.flutterwave.com/v3/transactions/verify_by_reference");
-    verifyUrl.searchParams.set("tx_ref", txRef);
-    try {
-      const gatewayResponse = await fetch(verifyUrl.toString(), {
-        headers: { Authorization: `Bearer ${env.FLW_SECRET_KEY}`, Accept: "application/json" }
-      });
-      const gatewayPayload = await gatewayResponse.json().catch(() => ({}));
-      const transaction = gatewayPayload?.data;
-      const matches = gatewayPayload?.status === "success" &&
-        transaction?.tx_ref === txRef &&
-        Number(transaction?.amount) === Number(payment.amount_usd || LICENSE_FEE_USD) &&
-        String(transaction?.currency || "").toUpperCase() === String(payment.currency || "USD").toUpperCase();
-
-      if (matches && transaction.status === "successful") {
-        const applied = await applyVerifiedFlutterwavePayment(env, String(transaction.id), txRef);
-        if (applied.ok) reconciled = { ...payment, status: "successful" };
-      } else if (matches && ["failed", "cancelled", "canceled", "expired", "pending"].includes(String(transaction.status || "").toLowerCase())) {
-        const updated = await supabaseAdminRequest(
-          env,
-          `hotel_license_payments?id=eq.${payment.id}&status=eq.pending`,
-          { method: "PATCH", prefer: "return=representation", body: {
-              status: "failed",
-              gateway_response: transaction,
-              verification_notes: `Customer returned from Flutterwave with status=${redirectStatus}; gateway status=${transaction.status}.`
-          }}
-        );
-        reconciled = updated?.[0] || { ...payment, status: "failed" };
-      }
-    } catch (error) {
-      console.warn("Unable to confirm Flutterwave cancellation redirect:", error?.message || "Network error");
-    }
-  }
-
+  const reconciled = await reconcileFlutterwavePayment(env, payment);
   return json({
     success: reconciled.status === "successful",
     status: reconciled.status,
@@ -2477,6 +2434,52 @@ async function getLicensePaymentStatus(request, env, cors) {
 // Old manual-transfer submission is intentionally disabled.
 async function submitLicensePayment(request, env, cors) {
   return json({ error: "Manual bank-transfer licence payments are no longer accepted. Use secure Flutterwave checkout." }, 410, cors);
+}
+
+// SUPER ADMIN: CLEAR CONFIRMED ABANDONED FLUTTERWAVE CHECKOUTS
+async function clearAbandonedFlutterwavePayments(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors);
+  if (auth.error) return auth.error;
+  const body = await readJsonBody(request);
+  const ids = Array.isArray(body?.payment_ids) ? [...new Set(body.payment_ids)] : [];
+  if (body?.confirm_no_payment !== true || ids.length < 1 || ids.length > 10 || ids.some(id => !isValidUuid(id))) {
+    return json({ error: "Confirm no payment was made and provide 1–10 valid payment IDs." }, 400, cors);
+  }
+
+  const results = [];
+  for (const id of ids) {
+    const rows = await supabaseAdminRequest(env, `hotel_license_payments?id=eq.${id}&select=id,hotel_id,payment_reference,transaction_reference,amount_usd,currency,gateway,status`);
+    const payment = rows?.[0];
+    if (!payment || payment.gateway !== "flutterwave" || payment.status !== "pending") {
+      results.push({ payment_id: id, status: payment?.status || "not_found", changed: false });
+      continue;
+    }
+
+    // A successful gateway result always wins over an administrative cleanup request.
+    if (env.FLW_SECRET_KEY && payment.transaction_reference) {
+      const verifyUrl = new URL("https://api.flutterwave.com/v3/transactions/verify_by_reference");
+      verifyUrl.searchParams.set("tx_ref", payment.transaction_reference);
+      const response = await fetch(verifyUrl.toString(), { headers: { Authorization: `Bearer ${env.FLW_SECRET_KEY}`, Accept: "application/json" } });
+      const payload = await response.json().catch(() => ({}));
+      if (response.ok && payload?.status === "success" && payload?.data) {
+        const tx = payload.data;
+        if (tx.status === "successful" && tx.tx_ref === payment.transaction_reference && Number(tx.amount) === Number(payment.amount_usd) && String(tx.currency).toUpperCase() === "USD") {
+          const applied = await applyVerifiedFlutterwavePayment(env, String(tx.id), payment.transaction_reference);
+          results.push({ payment_id: id, status: applied.ok ? "successful" : "pending", changed: Boolean(applied.ok), message: "Gateway reports successful payment; it was not cancelled." });
+          continue;
+        }
+      }
+    }
+
+    const updated = await supabaseAdminRequest(env, `hotel_license_payments?id=eq.${id}&status=eq.pending&gateway=eq.flutterwave`, {
+      method: "PATCH", prefer: "return=representation",
+      body: { status: "failed", verification_notes: "Marked failed by authorised Super Admin after customer confirmed no payment was made; abandoned checkout cleared for retry." }
+    });
+    const changed = Boolean(updated?.length);
+    if (changed) await writePlatformAudit(env, auth.user.id, "flutterwave_abandoned_checkout_cleared", "hotel_license_payment", id, "Confirmed unpaid abandoned Flutterwave checkout marked failed.", payment, updated[0]);
+    results.push({ payment_id: id, status: changed ? "failed" : "pending", changed });
+  }
+  return json({ success: results.every(item => item.changed || item.status !== "pending"), results }, 200, cors);
 }
 
 // =====================================================
@@ -5307,6 +5310,11 @@ export default {
         method === "POST"
       ) {
         return await verifyLicensePayment(request, env, cors);
+      }
+
+      // SUPER ADMIN: CLEAR CONFIRMED ABANDONED FLUTTERWAVE CHECKOUTS
+      if (pathname === "/api/admin/license-payments/clear-abandoned" && method === "POST") {
+        return await clearAbandonedFlutterwavePayments(request, env, cors);
       }
 
       // SUPER ADMIN: REJECT PAYMENT
