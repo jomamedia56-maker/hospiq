@@ -2164,9 +2164,16 @@ async function createLicenseCheckout(request, env, cors) {
     select: "id,payment_reference,transaction_reference,checkout_url,gateway,created_at",
     order: "created_at.desc", limit: "1"
   });
-  const pending = (await supabaseAdminRequest(env, `hotel_license_payments?${pendingQuery}`))?.[0];
+  let pending = (await supabaseAdminRequest(env, `hotel_license_payments?${pendingQuery}`))?.[0];
   if (pending?.gateway === "flutterwave" && pending.checkout_url) {
-    return json({ success: true, checkout_url: pending.checkout_url, tx_ref: pending.transaction_reference || pending.payment_reference }, 200, cors);
+    pending = await reconcileFlutterwavePayment(env, pending);
+    if (pending.status === "successful") {
+      return json({ error: "This hotel licence has already been paid and activated." }, 409, cors);
+    }
+    if (pending.status === "pending") {
+      return json({ success: true, checkout_url: pending.checkout_url, tx_ref: pending.transaction_reference || pending.payment_reference }, 200, cors);
+    }
+    if (pending.status === "failed") pending = null;
   }
   if (pending?.gateway === "manual_bank_transfer") {
     return json({ error: "A previous manual bank-transfer submission is still pending review. Contact HOSPIQ support to resolve it before starting a new checkout." }, 409, cors);
@@ -2178,7 +2185,7 @@ async function createLicenseCheckout(request, env, cors) {
   if (!customerEmail) return json({ error: "A verified owner email is required for checkout." }, 400, cors);
   const txRef = `HOSPIQ-${hotelId.slice(0, 8)}-${crypto.randomUUID()}`;
   const appUrl = (env.HOSPIQ_PUBLIC_URL || env.APP_URL).replace(/\/$/, "");
-  const redirectUrl = `${appUrl}/dashboard`;
+  const redirectUrl = `${appUrl}/subscription`;
 
   const fwResponse = await fetch("https://api.flutterwave.com/v3/payments", {
     method: "POST",
@@ -2191,6 +2198,10 @@ async function createLicenseCheckout(request, env, cors) {
       customer: {
         email: customerEmail,
         name: owner?.name || auth.user.user_metadata?.full_name || "HOSPIQ Hotel Owner"
+      },
+      configurations: {
+        session_duration: 10,
+        max_retry_attempt: 2
       },
       customizations: {
         title: "HOSPIQ Workspace Licence",
@@ -2231,17 +2242,105 @@ async function createLicenseCheckout(request, env, cors) {
   return json({ success: true, checkout_url: checkoutUrl, tx_ref: txRef, amount: LICENSE_FEE_USD, currency: "USD" }, 201, cors);
 }
 
+
+// Reconcile a hosted checkout against Flutterwave before showing it as pending.
+// A missing browser redirect is not proof of failure; only a gateway failure,
+// cancellation, or an expired 10-minute checkout session is marked failed.
+async function reconcileFlutterwavePayment(env, payment) {
+  if (!payment || payment.gateway !== "flutterwave" || payment.status !== "pending") {
+    return payment;
+  }
+  if (!env.FLW_SECRET_KEY || !payment.transaction_reference) return payment;
+
+  const verifyUrl = new URL("https://api.flutterwave.com/v3/transactions/verify_by_reference");
+  verifyUrl.searchParams.set("tx_ref", payment.transaction_reference);
+
+  let gatewayPayload;
+  let response;
+  try {
+    response = await fetch(verifyUrl.toString(), {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${env.FLW_SECRET_KEY}`,
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      }
+    });
+    gatewayPayload = await response.json().catch(() => ({}));
+  } catch (error) {
+    console.warn("Flutterwave payment reconciliation unavailable:", error?.message || "Network error");
+    return payment;
+  }
+
+  if (!response.ok || gatewayPayload?.status !== "success" || !gatewayPayload?.data) {
+    // Do not convert provider/API errors into payment failures.
+    return payment;
+  }
+
+  const transaction = gatewayPayload.data;
+  const exactReference = transaction.tx_ref === payment.transaction_reference;
+  const exactAmount = Number(transaction.amount) === Number(payment.amount_usd || 100);
+  const exactCurrency = String(transaction.currency || "").toUpperCase() === "USD";
+
+  if (transaction.status === "successful" && exactReference && exactAmount && exactCurrency) {
+    const applied = await applyVerifiedFlutterwavePayment(
+      env,
+      String(transaction.id),
+      payment.transaction_reference
+    );
+    if (applied.ok) {
+      const refreshed = await supabaseAdminRequest(
+        env,
+        `hotel_license_payments?id=eq.${payment.id}&select=id,hotel_id,payment_reference,transaction_reference,transaction_id,amount_usd,currency,gateway,status,created_at,verified_at`
+      );
+      return refreshed?.[0] || { ...payment, status: "successful" };
+    }
+    return payment;
+  }
+
+  const gatewayStatus = String(transaction.status || "").toLowerCase();
+  const isGatewayFailure = ["failed", "cancelled", "canceled", "expired"].includes(gatewayStatus);
+  const checkoutStarted = new Date(payment.created_at || 0).getTime();
+  const sessionExpired = Number.isFinite(checkoutStarted) &&
+    checkoutStarted > 0 &&
+    Date.now() - checkoutStarted >= 12 * 60 * 1000 &&
+    gatewayStatus === "pending";
+
+  if (isGatewayFailure || sessionExpired) {
+    const note = isGatewayFailure
+      ? `Flutterwave reported checkout status: ${gatewayStatus}.`
+      : "Flutterwave checkout session expired without a successful payment.";
+    const updated = await supabaseAdminRequest(
+      env,
+      `hotel_license_payments?id=eq.${payment.id}&status=eq.pending`,
+      {
+        method: "PATCH",
+        prefer: "return=representation",
+        body: {
+          status: "failed",
+          gateway_response: transaction,
+          verification_notes: note
+        }
+      }
+    );
+    return updated?.[0] || { ...payment, status: "failed" };
+  }
+
+  return payment;
+}
+
 async function verifyLicenseCheckoutReturn(request, env, cors) {
   const auth = await requireUser(request, env, cors);
   if (auth.error) return auth.error;
   const body = await readJsonBody(request);
   const txRef = cleanText(body?.tx_ref, 120);
-  const transactionId = cleanText(String(body?.transaction_id || ""), 40);
-  if (!txRef || !/^\d+$/.test(transactionId)) return json({ error: "Flutterwave transaction details are missing." }, 400, cors);
+  if (!txRef) return json({ error: "Flutterwave payment reference is missing." }, 400, cors);
 
   const paymentQuery = new URLSearchParams({
-    transaction_reference: `eq.${txRef}`, gateway: "eq.flutterwave",
-    select: "id,hotel_id,submitted_by,status", limit: "1"
+    transaction_reference: `eq.${txRef}`,
+    gateway: "eq.flutterwave",
+    select: "id,hotel_id,payment_reference,transaction_reference,transaction_id,amount_usd,currency,gateway,status,created_at,verified_at,submitted_by",
+    limit: "1"
   });
   const payments = await supabaseAdminRequest(env, `hotel_license_payments?${paymentQuery}`);
   const payment = payments?.[0];
@@ -2254,9 +2353,17 @@ async function verifyLicenseCheckoutReturn(request, env, cors) {
   const owners = await supabaseAdminRequest(env, `hotel_memberships?${ownerQuery}`);
   if (!owners?.length) return json({ error: "Only the hotel owner can verify this checkout." }, 403, cors);
 
-  const result = await applyVerifiedFlutterwavePayment(env, transactionId, txRef);
-  if (!result.ok) return json({ success: false, status: "pending", message: "Payment has not yet been independently confirmed by Flutterwave." }, 202, cors);
-  return json({ success: true, status: "successful", message: "Payment verified and HOSPIQ licence activated." }, 200, cors);
+  const reconciled = await reconcileFlutterwavePayment(env, payment);
+  return json({
+    success: reconciled.status === "successful",
+    status: reconciled.status,
+    payment: reconciled,
+    message: reconciled.status === "successful"
+      ? "Payment verified and HOSPIQ licence activated."
+      : reconciled.status === "failed"
+        ? "The checkout was not completed. You can start a new secure checkout."
+        : "Flutterwave has not yet returned a final payment result. HOSPIQ will keep checking."
+  }, reconciled.status === "pending" ? 202 : 200, cors);
 }
 
 async function flutterwaveWebhook(request, env, cors) {
@@ -2305,7 +2412,12 @@ async function getLicensePaymentStatus(request, env, cors) {
     order: "created_at.desc", limit: "1"
   });
   const payments = await supabaseAdminRequest(env, `hotel_license_payments?${query}`);
-  const payment = payments?.[0] || null;
+  let payment = payments?.[0] || null;
+
+  if (payment?.status === "pending") {
+    payment = await reconcileFlutterwavePayment(env, payment);
+  }
+
   return json({
     success: true,
     payment,
@@ -2313,7 +2425,9 @@ async function getLicensePaymentStatus(request, env, cors) {
       ? "No checkout has been started for this hotel."
       : payment.status === "successful"
         ? "Your payment has been verified and your HOSPIQ licence is active."
-        : "Your payment is awaiting secure confirmation from Flutterwave."
+        : payment.status === "failed"
+          ? "Your previous checkout was not completed. Start a new secure checkout to activate your licence."
+          : "Your payment is awaiting secure confirmation from Flutterwave."
   }, 200, cors);
 }
 
@@ -2325,84 +2439,6 @@ async function submitLicensePayment(request, env, cors) {
 // =====================================================
 // SUPER ADMIN PLATFORM CONTROL APIs
 // =====================================================
-
-// =====================================================
-// SUPER ADMIN: WEBSITE CMS, EMAILS, ANNOUNCEMENTS, AUDIT
-// =====================================================
-async function adminContent(request, env, cors) {
-  const auth = await requireSuperAdmin(request, env, cors);
-  if (auth.error) return auth.error;
-  if (request.method === "GET") {
-    const [draftRows, publishedRows] = await Promise.all([
-      supabaseAdminRequest(env, "platform_content?content_key=eq.homepage_draft&select=content,is_published,updated_at&limit=1"),
-      supabaseAdminRequest(env, "platform_content?content_key=eq.homepage&select=content,is_published,updated_at&limit=1")
-    ]);
-    const row = draftRows?.[0] || publishedRows?.[0] || null;
-    return json({ success: true, content: row?.content || {}, is_published: !!publishedRows?.[0]?.is_published, has_draft: !!draftRows?.[0], updated_at: row?.updated_at || null }, 200, cors);
-  }
-  const body = await readJsonBody(request);
-  if (!body || body.page_slug !== "home" || !body.content || typeof body.content !== "object" || Array.isArray(body.content)) return json({ error: "Invalid homepage content." }, 400, cors);
-  const contentText = JSON.stringify(body.content);
-  if (contentText.length > 60000) return json({ error: "Homepage content is too large (maximum 60 KB)." }, 413, cors);
-  const publish = body.is_published === true;
-  const contentKey = publish ? "homepage" : "homepage_draft";
-  const existing = await supabaseAdminRequest(env, `platform_content?content_key=eq.${contentKey}&select=content,is_published&limit=1`);
-  const before = existing?.[0] || null;
-  const saved = await supabaseAdminRequest(env, "platform_content?on_conflict=content_key", {
-    method: "POST", prefer: "resolution=merge-duplicates,return=representation",
-    body: { content_key: contentKey, page_slug: "home", section_key: "homepage", content: body.content, is_published: publish, updated_by: auth.user.id, updated_at: new Date().toISOString() }
-  });
-  if (publish) {
-    await supabaseAdminRequest(env, "platform_content?content_key=eq.homepage_draft", { method: "DELETE", prefer: "return=minimal" });
-  }
-  await writePlatformAudit(env, auth.user.id, publish ? "homepage_published" : "homepage_draft_saved", "platform_content", contentKey, publish ? "Published homepage content." : "Saved homepage draft without changing the live homepage.", before, { is_published: publish, content_keys: Object.keys(body.content) });
-  return json({ success: true, content: saved?.[0]?.content || body.content, is_published: publish }, 200, cors);
-}
-async function publicHomepageContent(request, env, cors) {
-  const rows = await supabaseAdminRequest(env, "platform_content?content_key=eq.homepage&is_published=eq.true&select=content&limit=1");
-  return json({ success: true, content: rows?.[0]?.content || null }, 200, cors);
-}
-async function adminEmailTemplates(request, env, cors) {
-  const auth = await requireSuperAdmin(request, env, cors);
-  if (auth.error) return auth.error;
-  if (request.method === "GET") {
-    const templates = await supabaseAdminRequest(env, "platform_email_templates?select=id,template_key,subject,html_body,text_body,is_enabled,updated_at&order=template_key.asc");
-    return json({ success: true, templates: templates || [] }, 200, cors);
-  }
-  const body = await readJsonBody(request);
-  const key = cleanText(body?.template_key, 120);
-  const subject = cleanText(body?.subject, 250);
-  const html = typeof body?.html_body === "string" ? body.html_body : "";
-  if (!key || !subject || !html || html.length > 50000) return json({ error: "A valid template key, subject and HTML body are required (HTML maximum 50 KB)." }, 400, cors);
-  const beforeRows = await supabaseAdminRequest(env, `platform_email_templates?template_key=eq.${encodeURIComponent(key)}&select=id,subject,html_body,is_enabled`);
-  const payload = { template_key: key, subject, html_body: html, text_body: cleanText(body.text_body, 10000), is_enabled: body.is_enabled !== false, updated_by: auth.user.id, updated_at: new Date().toISOString() };
-  const saved = await supabaseAdminRequest(env, "platform_email_templates?on_conflict=template_key", { method: "POST", prefer: "resolution=merge-duplicates,return=representation", body: payload });
-  await writePlatformAudit(env, auth.user.id, "email_template_updated", "email_template", key, `Updated email template ${key}.`, beforeRows?.[0] || null, { subject, is_enabled: payload.is_enabled });
-  return json({ success: true, template: saved?.[0] || payload }, 200, cors);
-}
-async function adminAnnouncements(request, env, cors) {
-  const auth = await requireSuperAdmin(request, env, cors);
-  if (auth.error) return auth.error;
-  if (request.method === "GET") {
-    const rows = await supabaseAdminRequest(env, "platform_announcements?select=id,title,message,audience,status,publish_at,expires_at,created_at,updated_at&order=created_at.desc&limit=200");
-    return json({ success: true, announcements: rows || [] }, 200, cors);
-  }
-  const body = await readJsonBody(request);
-  const title = cleanText(body?.title, 200);
-  const message = cleanText(body?.message, 10000);
-  const audience = ["all","owners","managers","receptionists"].includes(body?.audience) ? body.audience : "all";
-  if (!title || !message) return json({ error: "Announcement title and message are required." }, 400, cors);
-  const created = await supabaseAdminRequest(env, "platform_announcements", { method: "POST", prefer: "return=representation", body: { title, message, audience, status: "draft", created_by: auth.user.id, updated_by: auth.user.id } });
-  await writePlatformAudit(env, auth.user.id, "announcement_created", "announcement", created?.[0]?.id, `Created announcement draft: ${title}.`, null, { title, audience, status: "draft" });
-  return json({ success: true, announcement: created?.[0] || null }, 201, cors);
-}
-async function adminAudit(request, env, cors) {
-  const auth = await requireSuperAdmin(request, env, cors);
-  if (auth.error) return auth.error;
-  const rows = await supabaseAdminRequest(env, "platform_admin_audit_logs?select=id,actor_id,action,target_type,target_id,summary,created_at&order=created_at.desc&limit=300");
-  return json({ success: true, logs: rows || [] }, 200, cors);
-}
-
 async function writePlatformAudit(env, actorId, action, targetType, targetId, summary, beforeData = null, afterData = null) {
   await supabaseAdminRequest(env, "platform_admin_audit_logs", { method: "POST", prefer: "return=minimal", body: { actor_id: actorId, action, target_type: targetType, target_id: targetId || null, summary, before_data: beforeData, after_data: afterData } });
 }
@@ -5204,25 +5240,14 @@ export default {
         return await getLicensePaymentStatus(request, env, cors);
       }
 
-      // PUBLIC PUBLISHED HOMEPAGE CONTENT (served through Worker; no table access from browser)
-      if (pathname === "/api/public/content/home" && method === "GET") {
-        const missing = missingEnvironment(env, ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]);
-        if (missing.length) return json({ error: "Public content service is not configured." }, 503, cors);
-        return await publicHomepageContent(request, env, cors);
-      }
-
       // SUPER ADMIN PLATFORM CONTROL CENTRE
-      if (pathname.startsWith("/api/admin/") && ["/api/admin/overview", "/api/admin/hotels", "/api/admin/settings", "/api/admin/hotels/control", "/api/admin/content", "/api/admin/email-templates", "/api/admin/announcements", "/api/admin/audit"].includes(pathname)) {
+      if (pathname.startsWith("/api/admin/") && ["/api/admin/overview", "/api/admin/hotels", "/api/admin/settings", "/api/admin/hotels/control"].includes(pathname)) {
         const missing = missingEnvironment(env, ["SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"]);
         if (missing.length) return json({ error: "Super Admin service is not configured." }, 503, cors);
         if (pathname === "/api/admin/overview" && method === "GET") return await adminOverview(request, env, cors);
         if (pathname === "/api/admin/hotels" && method === "GET") return await adminHotels(request, env, cors);
         if (pathname === "/api/admin/settings" && ["GET", "PUT"].includes(method)) return await adminSettings(request, env, cors);
         if (pathname === "/api/admin/hotels/control" && method === "POST") return await adminHotelControl(request, env, cors);
-        if (pathname === "/api/admin/content" && ["GET", "PUT"].includes(method)) return await adminContent(request, env, cors);
-        if (pathname === "/api/admin/email-templates" && ["GET", "PUT"].includes(method)) return await adminEmailTemplates(request, env, cors);
-        if (pathname === "/api/admin/announcements" && ["GET", "POST"].includes(method)) return await adminAnnouncements(request, env, cors);
-        if (pathname === "/api/admin/audit" && method === "GET") return await adminAudit(request, env, cors);
       }
 
       // SUPER ADMIN: LIST PAYMENTS
