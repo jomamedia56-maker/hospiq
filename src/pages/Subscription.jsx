@@ -107,83 +107,50 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
 
   useEffect(() => {
     let cancelled = false;
-    let pollTimer = null;
-    let pollCount = 0;
-
     const params = new URLSearchParams(window.location.search);
-    const returnedTxRef = params.get("tx_ref");
     const returnedStatus = (params.get("status") || "").toLowerCase();
+    const returnedTxRef = params.get("tx_ref");
 
-    const cleanReturnUrl = () => {
-      params.delete("tx_ref");
-      params.delete("transaction_id");
-      params.delete("status");
-      const query = params.toString();
-      const cleanUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
-      window.history.replaceState({}, document.title, cleanUrl);
-    };
-
-    const pollForFinalStatus = async () => {
-      if (cancelled || pollCount >= 6) return;
-      pollCount += 1;
-      try {
-        const result = await apiRequest(
-          `/api/license-payment/status?hotel_id=${encodeURIComponent(hotelId)}`
-        );
-        if (cancelled) return;
-        const latest = result.payment || null;
-        setPayment(latest);
-        if (latest?.status === "pending" && pollCount < 6) {
-          pollTimer = window.setTimeout(pollForFinalStatus, 5000);
-        }
-      } catch (err) {
-        if (!cancelled) setError(err.message || "Unable to retrieve your payment status.");
-      }
-    };
-
-    const handleGatewayReturn = async () => {
-      if (returnedTxRef && returnedStatus) {
-        setLoadingPayment(true);
-        setError("");
+    const handleFlutterwaveReturn = async () => {
+      if (returnedTxRef && ["successful", "pending", "failed", "cancelled", "canceled"].includes(returnedStatus)) {
         try {
           const result = await apiRequest("/api/license-checkout/verify", {
             method: "POST",
-            body: { tx_ref: returnedTxRef, gateway_status: returnedStatus }
+            body: { tx_ref: returnedTxRef, status: returnedStatus }
           });
-          if (cancelled) return;
-          setPayment(result.payment || null);
-          cleanReturnUrl();
-          if (result.status === "pending") {
-            pollTimer = window.setTimeout(pollForFinalStatus, 5000);
-          }
+          if (!cancelled && result?.payment) setPayment(result.payment);
         } catch (err) {
-          if (!cancelled) setError(err.message || "Unable to confirm the checkout result.");
-          cleanReturnUrl();
+          if (!cancelled) setError(err.message || "Unable to verify the returned checkout.");
         } finally {
-          if (!cancelled) setLoadingPayment(false);
+          // Remove gateway parameters so refresh/back navigation cannot replay
+          // a stale cancellation callback. The payment remains server-verified.
+          if (!cancelled) window.history.replaceState({}, document.title, window.location.pathname);
         }
       } else {
         await loadPaymentStatus();
       }
     };
 
-    handleGatewayReturn();
+    handleFlutterwaveReturn();
 
+    // A customer may return with the browser back button or switch tabs.
     const handleReturn = () => {
-      if (document.visibilityState === "visible") loadPaymentStatus();
+      if (document.visibilityState === "visible") {
+        loadPaymentStatus();
+      }
     };
+
     window.addEventListener("pageshow", handleReturn);
     document.addEventListener("visibilitychange", handleReturn);
     window.addEventListener("focus", handleReturn);
 
     return () => {
       cancelled = true;
-      if (pollTimer) window.clearTimeout(pollTimer);
       window.removeEventListener("pageshow", handleReturn);
       document.removeEventListener("visibilitychange", handleReturn);
       window.removeEventListener("focus", handleReturn);
     };
-  }, [hotelId, loadPaymentStatus]);
+  }, [loadPaymentStatus]);
 
   const startCheckout = async () => {
     if (!isOwner) {
@@ -344,9 +311,9 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
         <div className="subscription-message pending">
           <Clock3 size={19} />
           <span>
-            Flutterwave is still confirming this transaction. HOSPIQ will
-            recheck automatically for up to 30 seconds. Your licence activates
-            only after server-side payment verification.
+            Flutterwave has not yet returned a final result for this checkout.
+            HOSPIQ is checking the transaction securely. You can refresh
+            this status; your licence will only activate after confirmation.
           </span>
         </div>
       )}
