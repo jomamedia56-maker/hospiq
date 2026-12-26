@@ -34,6 +34,8 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  min-height: 100dvh;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--surface);
 }
 
@@ -60,6 +62,15 @@ img {
 
 #root {
   min-height: 100vh;
+  min-height: 100dvh;
+}
+
+button, a, input, select, textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+input, select, textarea {
+  font-size: max(16px, 1em);
 }
 
 ::selection {

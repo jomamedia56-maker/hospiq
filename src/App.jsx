@@ -29,6 +29,7 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import InstallApp from "./components/InstallApp";
 
 import { apiRequest } from "./lib/api";
+import { PUBLIC_API_BASE_URL } from "./lib/runtime";
 
 import "./App.css";
 
@@ -139,7 +140,7 @@ function Home() {
   const [cms, setCms] = useState({});
   useEffect(() => {
     let active = true;
-    fetch("/api/public/content/home", { headers: { Accept: "application/json" } })
+    fetch(`${PUBLIC_API_BASE_URL}/api/public/content/home`, { headers: { Accept: "application/json" } })
       .then(response => response.ok ? response.json() : null)
       .then(payload => { if (active && payload?.content) setCms(payload.content); })
       .catch(() => {});
