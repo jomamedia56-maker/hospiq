@@ -134,11 +134,11 @@ export default function FrontDesk() {
 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [roomDiagnostic, setRoomDiagnostic] = useState(null);
 
   const [search, setSearch] = useState("");
   const [arrivalFilter, setArrivalFilter] = useState("all");
 
+  // LOAD FRONT DESK DATA
   const loadData = useCallback(async () => {
     if (workspaceLoading) {
       setLoading(true);
@@ -169,10 +169,9 @@ export default function FrontDesk() {
 
     setLoading(true);
     setError("");
-    setRoomDiagnostic(null);
 
-    // Fetch each resource independently.
-    // A bookings or guests failure must not hide the room inventory.
+    // Each resource loads independently.
+    // An empty room list is normal for a new hotel.
     const results = await Promise.allSettled([
       getRooms(hotelId),
       apiRequest(
@@ -187,35 +186,21 @@ export default function FrontDesk() {
     const roomRequest = results[0];
 
     if (roomRequest.status === "fulfilled") {
-      const roomResult = roomRequest.value;
-      const roomList = getRoomList(roomResult);
+      const roomList = getRoomList(roomRequest.value);
 
-      console.log("HOSPIQ ROOM SYNC DIAGNOSTIC", {
-        hotelId,
-        roomResult,
-        roomList,
-        roomCount: roomList.length
-      });
-
+      // Zero rooms is a valid state.
       setRooms(roomList);
-
-      if (roomList.length === 0) {
-        setRoomDiagnostic({
-          hotelId,
-          count: roomResult?.count ?? "Not provided",
-          response: JSON.stringify(roomResult)
-        });
-      }
     } else {
       setRooms([]);
 
-      setRoomDiagnostic({
-        hotelId,
-        error: roomRequest.reason?.message ||
-          "Room request failed.",
-        status: roomRequest.reason?.status || "Unknown",
-        response: JSON.stringify(roomRequest.reason?.data || null)
-      });
+      console.error(
+        "HOSPIQ ROOM INVENTORY ERROR:",
+        roomRequest.reason
+      );
+
+      setError(
+        "Room inventory could not be loaded. Please refresh and try again."
+      );
     }
 
     // BOOKINGS
@@ -225,6 +210,7 @@ export default function FrontDesk() {
       setBookings(getBookingList(bookingRequest.value));
     } else {
       setBookings([]);
+
       console.error(
         "HOSPIQ BOOKINGS ERROR:",
         bookingRequest.reason
@@ -238,6 +224,7 @@ export default function FrontDesk() {
       setGuests(getGuestList(guestRequest.value));
     } else {
       setGuests([]);
+
       console.error(
         "HOSPIQ GUESTS ERROR:",
         guestRequest.reason
@@ -249,7 +236,7 @@ export default function FrontDesk() {
       guestRequest.status === "rejected"
     ) {
       setError(
-        "Some front-desk records could not load. Room inventory was requested separately."
+        "Some front-desk records could not load. Please refresh and try again."
       );
     }
 
@@ -267,6 +254,7 @@ export default function FrontDesk() {
     }
   }, [workspaceLoading, loadData]);
 
+  // REFRESH
   const handleRefresh = async () => {
     setError("");
     setNotice("");
@@ -282,6 +270,7 @@ export default function FrontDesk() {
 
   const today = dayKey(new Date());
 
+  // DASHBOARD COUNTS
   const counts = useMemo(() => ({
     totalRooms: rooms.length,
 
@@ -310,6 +299,7 @@ export default function FrontDesk() {
     ).length
   }), [rooms, bookings, today]);
 
+  // ARRIVALS
   const arrivals = useMemo(() =>
     bookings
       .filter(booking =>
@@ -344,6 +334,7 @@ export default function FrontDesk() {
     [bookings, arrivalFilter, today, search]
   );
 
+  // DEPARTURES
   const departures = useMemo(() =>
     bookings
       .filter(
@@ -358,6 +349,7 @@ export default function FrontDesk() {
     [bookings]
   );
 
+  // SPECIAL REQUESTS
   const specialRequests = useMemo(() =>
     bookings
       .filter(booking =>
@@ -372,6 +364,7 @@ export default function FrontDesk() {
     [bookings]
   );
 
+  // RECENT ACTIVITY
   const activity = useMemo(() =>
     bookings
       .map(booking => ({
@@ -395,6 +388,7 @@ export default function FrontDesk() {
     [bookings]
   );
 
+  // CHECK-IN / CHECK-OUT
   async function transitionBooking(booking, action) {
     setBusyBooking(booking.id);
     setError("");
@@ -441,6 +435,8 @@ export default function FrontDesk() {
   return (
     <div className="fd-page">
 
+      {/* PAGE HEADER */}
+
       <motion.header
         className="fd-header"
         initial={{ opacity: 0, y: 16 }}
@@ -474,6 +470,8 @@ export default function FrontDesk() {
         </button>
       </motion.header>
 
+      {/* WELCOME BANNER */}
+
       <div className="fd-welcome">
         <div className="fd-welcome-content">
           <span className="fd-welcome-label">
@@ -503,6 +501,8 @@ export default function FrontDesk() {
         </div>
       </div>
 
+      {/* ALERTS */}
+
       {error && (
         <div className="fd-alert error">
           <AlertTriangle size={18} />
@@ -529,36 +529,7 @@ export default function FrontDesk() {
         </div>
       )}
 
-      {roomDiagnostic && (
-        <div className="fd-alert error">
-          <AlertTriangle size={18} />
-
-          <div>
-            <strong>Room synchronization diagnostic</strong>
-
-            <p>Hotel ID: {roomDiagnostic.hotelId}</p>
-
-            {roomDiagnostic.count !== undefined && (
-              <p>API room count: {String(roomDiagnostic.count)}</p>
-            )}
-
-            {roomDiagnostic.error && (
-              <p>API error: {roomDiagnostic.error}</p>
-            )}
-
-            {roomDiagnostic.status && (
-              <p>HTTP status: {String(roomDiagnostic.status)}</p>
-            )}
-
-            <p>
-              Response:{" "}
-              {String(
-                roomDiagnostic.response || "No response available."
-              ).slice(0, 1500)}
-            </p>
-          </div>
-        </div>
-      )}
+      {/* DASHBOARD STATISTICS */}
 
       <section className="fd-stats">
         {[
@@ -617,6 +588,8 @@ export default function FrontDesk() {
           );
         })}
       </section>
+
+      {/* GUEST CHECK-IN */}
 
       <section className="fd-section-card">
         <div className="fd-section-heading">
@@ -724,6 +697,8 @@ export default function FrontDesk() {
         )}
       </section>
 
+      {/* GUEST CHECK-OUT */}
+
       <section className="fd-section-card">
         <div className="fd-section-heading">
           <div>
@@ -807,7 +782,10 @@ export default function FrontDesk() {
         )}
       </section>
 
+      {/* REQUESTS AND GUEST DIRECTORY */}
+
       <div className="fd-two-column">
+
         <section className="fd-section-card compact">
           <div className="fd-section-heading">
             <div>
@@ -895,7 +873,10 @@ export default function FrontDesk() {
             </div>
           )}
         </section>
+
       </div>
+
+      {/* RECENT GUEST ACTIVITY */}
 
       <section className="fd-section-card">
         <div className="fd-section-heading">
@@ -964,6 +945,8 @@ export default function FrontDesk() {
         </p>
       </section>
 
+      {/* ROOM AVAILABILITY */}
+
       <section className="fd-section-card fd-room-section">
         <div className="fd-section-heading">
           <div>
@@ -1031,6 +1014,8 @@ export default function FrontDesk() {
           </div>
         )}
       </section>
+
+      {/* FOOTER */}
 
       <footer className="fd-footer">
         <span>HOSPIQ HOTEL MANAGEMENT</span>
