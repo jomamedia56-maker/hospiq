@@ -13,6 +13,7 @@ run_worker_first = ["/api/*"]
 [vars]
 ALLOWED_ORIGINS = "https://hospiq.name.ng,https://hospiq.jomamedia.com.ng"
 APP_URL = "https://hospiq.name.ng"
+HOSPIQ_PUBLIC_URL = "https://hospiq.name.ng"
 SUPABASE_URL = "https://qieyxmbqhcrqgwitcrxp.supabase.co"
 
 [triggers]
