@@ -11,10 +11,8 @@ const json = (data, status = 200, headers = {}) =>
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const LICENSE_FEE = 100000;
-const PAYMENT_BANK = "OPay";
-const PAYMENT_ACCOUNT_NUMBER = "6100337072";
-const PAYMENT_ACCOUNT_NAME = "JOMAS MEDIA";
+const LICENSE_FEE_USD = 100;
+const LEGACY_LICENSE_FEE_NGN = 100000;
 const SUPPORT_WHATSAPP = "2349112825112";
 
 const ROOM_STATUSES = [
@@ -267,8 +265,10 @@ function getLicenseState(hotel) {
     trial_days_remaining: remainingDays,
     trial_expired: trialExpired,
     license_amount_ngn: Number(
-      hotel.license_amount_ngn || LICENSE_FEE
+      hotel.license_amount_ngn || LEGACY_LICENSE_FEE_NGN
     ),
+    license_amount_usd: LICENSE_FEE_USD,
+    license_currency: "USD",
     operational_access: trialValid || activeLicense,
     payment_required: !activeLicense && !trialValid
   };
@@ -542,7 +542,7 @@ async function runHospiqEmailAutomation(env) {
     if (!Number.isFinite(end)) continue;
 
     const hotelName = escapeEmailHtml(hotel.hotel_name || "your hotel");
-    const amount = Number(hotel.license_amount_ngn || LICENSE_FEE).toLocaleString("en-NG");
+    const amount = Number(hotel.license_amount_ngn || LEGACY_LICENSE_FEE_NGN).toLocaleString("en-NG");
     const appUrl = (env.APP_URL || "https://hospiq.jomamedia.com.ng").replace(/\/$/, "");
     const paymentLink = `${appUrl}/dashboard`;
 
@@ -559,7 +559,7 @@ async function runHospiqEmailAutomation(env) {
         preheader: "Your hotel workspace is ready for its seven-day trial.",
         heading: "Your 7-day free trial has started",
         message: `Your <strong>${hotelName}</strong> workspace is now on the HOSPIQ free trial. You can use the operational features during the trial period. We recommend setting up your rooms, team and hotel details early.`,
-        details: `<strong>Trial started:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_started_at))}<br><strong>Trial ends:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>After the trial:</strong> One-time activation fee of ₦${amount} per hotel workspace. No recurring subscription fee. <br><strong>Workspace:</strong> ${hotelName}`
+        details: `<strong>Trial started:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_started_at))}<br><strong>Trial ends:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>After the trial:</strong> One-time activation fee of $100 USD per hotel workspace. No recurring subscription fee. <br><strong>Workspace:</strong> ${hotelName}`
       });
     }
 
@@ -570,7 +570,7 @@ async function runHospiqEmailAutomation(env) {
         preheader: "Your HOSPIQ free trial ends in about three days.",
         heading: "Your free trial ends in 3 days",
         message: `This is a friendly reminder that the free trial for <strong>${hotelName}</strong> is approaching its end. Your workspace remains fully operational during the trial.`,
-        details: `<strong>Trial ends:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>One-time activation fee:</strong> ₦${amount}<br><strong>Next step:</strong> Open your workspace to review the licence payment instructions. <a href="${escapeEmailHtml(paymentLink)}" style="color:#003BFF;font-weight:700">Open HOSPIQ</a>`
+        details: `<strong>Trial ends:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>One-time activation fee:</strong> $100 USD<br><strong>Next step:</strong> Open your workspace to review the licence payment instructions. <a href="${escapeEmailHtml(paymentLink)}" style="color:#003BFF;font-weight:700">Open HOSPIQ</a>`
       });
     }
 
@@ -580,7 +580,7 @@ async function runHospiqEmailAutomation(env) {
         preheader: "Your HOSPIQ free trial is nearing its end.",
         heading: "Your free trial ends tomorrow",
         message: `The free trial for <strong>${hotelName}</strong> is scheduled to end within the next 24 hours. To avoid interruption to daily hotel operations, please arrange the one-time workspace activation payment.`,
-        details: `<strong>Trial ends:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>Activation fee:</strong> ₦${amount}<br><strong>Payment:</strong> OPay · 6100337072 · JOMAS MEDIA<br><strong>Important:</strong> Your licence remains pending until JOMA'S MEDIA independently verifies the bank credit. <a href="${escapeEmailHtml(paymentLink)}" style="color:#003BFF;font-weight:700">Open HOSPIQ</a>`
+        details: `<strong>Trial ends:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>Activation fee:</strong> $100 USD<br><strong>Payment:</strong> Continue to secure Flutterwave checkout from your HOSPIQ workspace. Payment is verified automatically before activation. <a href="${escapeEmailHtml(paymentLink)}" style="color:#003BFF;font-weight:700">Open HOSPIQ</a>`
       });
     }
 
@@ -590,7 +590,7 @@ async function runHospiqEmailAutomation(env) {
         preheader: "Your HOSPIQ trial has ended. Your records remain available.",
         heading: "Your free trial has ended",
         message: `The 7-day free trial for <strong>${hotelName}</strong> has ended. Operational actions are now restricted until the hotel workspace licence is activated. Your existing records remain available in read-only mode; they have not been deleted.`,
-        details: `<strong>Trial ended:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>One-time activation fee:</strong> ₦${amount}<br><strong>Transfer details:</strong> OPay · 6100337072 · JOMAS MEDIA<br><strong>Verification:</strong> Activation occurs only after JOMA'S MEDIA independently confirms the bank credit. <a href="${escapeEmailHtml(paymentLink)}" style="color:#003BFF;font-weight:700">Open HOSPIQ to submit payment details</a>`
+        details: `<strong>Trial ended:</strong> ${escapeEmailHtml(formatEmailDate(hotel.trial_ends_at))}<br><strong>One-time activation fee:</strong> $100 USD<br><strong>Payment:</strong> Open your HOSPIQ workspace and continue to secure Flutterwave checkout. Your existing records remain available in read-only mode. <a href="${escapeEmailHtml(paymentLink)}" style="color:#003BFF;font-weight:700">Open HOSPIQ to activate your licence</a>`
       });
     }
   }
@@ -655,6 +655,8 @@ async function getUserWorkspaces(user, env) {
           license_status: license.status,
           trial_started_at: license.trial_started_at,
           trial_ends_at: license.trial_ends_at,
+          license_amount_usd: license.license_amount_usd,
+          license_currency: license.license_currency,
           trial_days_remaining: license.trial_days_remaining,
           trial_expired: license.trial_expired,
           license_amount_ngn: license.license_amount_ngn,
@@ -1969,282 +1971,292 @@ async function registerHotel(request, env, cors) {
 }
 
 // =====================================================
-// SUBMIT LICENCE PAYMENT
+// FLUTTERWAVE STANDARD LICENCE CHECKOUT (USD 100)
+// The amount and currency are fixed server-side. A browser
+// redirect is never trusted; verification is performed by
+// this Worker against Flutterwave before licence activation.
+// Requires migration 019_flutterwave_usd_licensing.sql.
 // =====================================================
 
-async function submitLicensePayment(request, env, cors) {
-  const auth = await requireUser(request, env, cors);
-  if (auth.error) return auth.error;
-
-  const body = await readJsonBody(request);
-
-  if (!body) {
-    return json({ error: "Invalid payment submission." }, 400, cors);
-  }
-
-  const hotelId = cleanText(body.hotel_id, 50);
-  const bankReference = cleanText(body.bank_transfer_reference, 120);
-  const senderName = cleanText(body.sender_name, 120);
-
-  if (!hotelId || !bankReference || !senderName) {
-    return json({
-      error: "Hotel, transfer reference and sender name are required."
-    }, 400, cors);
-  }
-
-  if (!isValidUuid(hotelId)) {
-    return json({ error: "Invalid hotel workspace." }, 400, cors);
-  }
-
-  const membershipQuery = new URLSearchParams({
-    hotel_id: `eq.${hotelId}`,
-    user_id: `eq.${auth.user.id}`,
-    status: "eq.active",
-    role: "eq.owner",
-    select: "id"
-  });
-
-  const memberships = await supabaseAdminRequest(
-    env,
-    `hotel_memberships?${membershipQuery}`
-  );
-
-  if (!Array.isArray(memberships) || !memberships.length) {
-    return json({
-      error: "Only the active hotel owner can submit a licence payment."
-    }, 403, cors);
-  }
-
-  const hotelQuery = new URLSearchParams({
-    id: `eq.${hotelId}`,
-    select: "id,hotel_name,license_status"
-  });
-
-  const hotels = await supabaseAdminRequest(
-    env,
-    `hotels?${hotelQuery}`
-  );
-
-  const hotel = hotels?.[0];
-
-  if (!hotel) {
-    return json({ error: "Hotel workspace not found." }, 404, cors);
-  }
-
-  if (hotel.license_status === "active") {
-    return json({
-      error: "This hotel already has an active licence."
-    }, 409, cors);
-  }
-
-  if (!["pending", "trialing", "expired"].includes(hotel.license_status)) {
-    return json({
-      error: "This hotel is not currently eligible for licence payment."
-    }, 409, cors);
-  }
-
-  const existingQuery = new URLSearchParams({
-    hotel_id: `eq.${hotelId}`,
-    status: "eq.pending",
-    select: "id,payment_reference,transfer_reference"
-  });
-
-  const existing = await supabaseAdminRequest(
-    env,
-    `hotel_license_payments?${existingQuery}`
-  );
-
-  if (Array.isArray(existing) && existing.length) {
-    return json({
-      error: "A payment submission is already awaiting verification.",
-      payment: existing[0]
-    }, 409, cors);
-  }
-
-  let payments;
-
-  try {
-    payments = await supabaseAdminRequest(
-      env,
-      "hotel_license_payments",
-      {
-        method: "POST",
-        prefer: "return=representation",
-        body: {
-          hotel_id: hotelId,
-          transfer_reference: bankReference,
-          sender_name: senderName,
-          submitted_by: auth.user.id,
-          amount_ngn: LICENSE_FEE,
-          currency: "NGN",
-          gateway: "manual_bank_transfer",
-          status: "pending"
-        }
-      }
-    );
-  } catch (error) {
-    if (
-      error instanceof SupabaseError &&
-      error.code === "23505"
-    ) {
-      return json({
-        error: "This transfer reference has already been submitted, or another payment is awaiting verification for this hotel."
-      }, 409, cors);
-    }
-
-    throw error;
-  }
-
-  const payment = payments?.[0];
-
-  if (!payment) {
-    return json({
-      error: "Payment submission could not be saved."
-    }, 500, cors);
-  }
-
-  const message = [
-    "Hello JOMA'S MEDIA, I have made my HOSPIQ licence payment.",
-    "",
-    `Hotel: ${hotel.hotel_name}`,
-    `Payment reference: ${payment.payment_reference}`,
-    `Bank transfer reference: ${payment.transfer_reference}`,
-    "Amount: NGN 100,000",
-    "",
-    "Please verify my payment and activate my HOSPIQ licence."
-  ].join("\n");
-
-  const whatsappUrl =
-    `https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(message)}`;
-
-  await emailHotelOwner(env, hotelId, {
-    subject: "HOSPIQ Licence Payment Received | Verification Pending",
-    preheader: "Your transfer details have been submitted successfully.",
-    heading: "Your payment submission is received",
-    message: "We have received your HOSPIQ licence payment submission. Your licence remains pending until JOMA'S MEDIA independently confirms the actual bank credit. Submitting a transfer reference does not automatically activate the licence.",
-    details: `<strong>Hotel:</strong> ${escapeEmailHtml(hotel.hotel_name)}<br><strong>Payment reference:</strong> ${escapeEmailHtml(payment.payment_reference)}<br><strong>Transfer reference:</strong> ${escapeEmailHtml(payment.transfer_reference)}<br><strong>Amount:</strong> ₦100,000<br><strong>Status:</strong> Pending verification`
-  });
-
-  return json({
-    success: true,
-    message: "Payment submission received. Your licence is awaiting verification.",
-    payment: {
-      id: payment.id,
-      payment_reference: payment.payment_reference,
-      transfer_reference: payment.transfer_reference,
-      amount_ngn: payment.amount_ngn,
-      currency: payment.currency,
-      status: payment.status
-    },
-    whatsapp_url: whatsappUrl,
-    payment_account: {
-      bank: PAYMENT_BANK,
-      account_number: PAYMENT_ACCOUNT_NUMBER,
-      account_name: PAYMENT_ACCOUNT_NAME
-    }
-  }, 201, cors);
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
 
-// =====================================================
-// GET LICENCE PAYMENT STATUS
-// =====================================================
+async function flutterwaveVerifyTransaction(env, transactionId) {
+  const response = await fetch(
+    `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(transactionId)}/verify`,
+    { headers: { Authorization: `Bearer ${env.FLW_SECRET_KEY}`, Accept: "application/json" } }
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.status !== "success" || !payload.data) {
+    throw new Error("Flutterwave transaction verification failed.");
+  }
+  return payload.data;
+}
+
+async function applyVerifiedFlutterwavePayment(env, transactionId, txRef) {
+  if (!/^\d+$/.test(String(transactionId || "")) || !txRef || txRef.length > 120) {
+    return { ok: false, reason: "invalid_reference" };
+  }
+
+  const verified = await flutterwaveVerifyTransaction(env, transactionId);
+  const verifiedRef = String(verified.tx_ref || "");
+  const verifiedCurrency = String(verified.currency || "").toUpperCase();
+  const verifiedAmount = Number(verified.amount);
+  const providerStatus = String(verified.status || "").toLowerCase();
+
+  if (providerStatus !== "successful" || verifiedRef !== txRef ||
+      verifiedCurrency !== "USD" || verifiedAmount !== LICENSE_FEE_USD) {
+    return { ok: false, reason: "payment_mismatch" };
+  }
+
+  const query = new URLSearchParams({
+    transaction_reference: `eq.${txRef}`,
+    gateway: "eq.flutterwave",
+    select: "id,hotel_id,payment_reference,status,amount_usd,currency,gateway"
+  });
+  const rows = await supabaseAdminRequest(env, `hotel_license_payments?${query}`);
+  const payment = rows?.[0];
+  if (!payment) return { ok: false, reason: "payment_not_found" };
+
+  if (payment.status === "successful") return { ok: true, already_processed: true, payment };
+  if (payment.status !== "pending" || Number(payment.amount_usd) !== LICENSE_FEE_USD || payment.currency !== "USD") {
+    return { ok: false, reason: "payment_not_pending" };
+  }
+
+  const updated = await supabaseAdminRequest(
+    env,
+    `hotel_license_payments?id=eq.${payment.id}&status=eq.pending`,
+    {
+      method: "PATCH",
+      prefer: "return=representation",
+      body: {
+        status: "successful",
+        verified_at: new Date().toISOString(),
+        verified_by: null,
+        transaction_id: String(verified.id || transactionId),
+        gateway_response: verified,
+        verification_notes: "Flutterwave transaction independently verified by HOSPIQ server."
+      }
+    }
+  );
+
+  if (!updated?.length) {
+    const latest = await supabaseAdminRequest(env, `hotel_license_payments?id=eq.${payment.id}&select=id,status`);
+    if (latest?.[0]?.status === "successful") return { ok: true, already_processed: true, payment: latest[0] };
+    return { ok: false, reason: "payment_update_failed" };
+  }
+
+  const hotelRows = await supabaseAdminRequest(
+    env,
+    `hotels?id=eq.${payment.hotel_id}&select=id,hotel_name,license_status`
+  );
+  const hotelName = hotelRows?.[0]?.hotel_name || "your hotel";
+  await emailHotelOwner(env, payment.hotel_id, {
+    subject: "HOSPIQ Licence Activated | Payment Confirmed",
+    preheader: "Your USD 100 HOSPIQ workspace licence is active.",
+    heading: "Your HOSPIQ licence is now active",
+    message: `Flutterwave has confirmed your payment for <strong>${escapeEmailHtml(hotelName)}</strong>. Your one-time workspace licence is now active and operational access is enabled.`,
+    details: `<strong>Payment reference:</strong> ${escapeEmailHtml(txRef)}<br><strong>Amount:</strong> $100 USD<br><strong>Gateway:</strong> Flutterwave<br><strong>Licence status:</strong> Active`
+  });
+
+  return { ok: true, payment: updated[0] };
+}
+
+async function createLicenseCheckout(request, env, cors) {
+  if (!env.FLW_SECRET_KEY || !env.HOSPIQ_PUBLIC_URL) {
+    return json({ error: "Secure checkout is not configured. Contact HOSPIQ support." }, 503, cors);
+  }
+  const auth = await requireUser(request, env, cors);
+  if (auth.error) return auth.error;
+  const body = await readJsonBody(request);
+  const hotelId = cleanText(body?.hotel_id, 50);
+  if (!isValidUuid(hotelId)) return json({ error: "A valid hotel workspace is required." }, 400, cors);
+
+  const membershipQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`, user_id: `eq.${auth.user.id}`,
+    status: "eq.active", role: "eq.owner", select: "id"
+  });
+  const memberships = await supabaseAdminRequest(env, `hotel_memberships?${membershipQuery}`);
+  if (!memberships?.length) return json({ error: "Only the active hotel owner can pay for this licence." }, 403, cors);
+
+  const hotelRows = await supabaseAdminRequest(
+    env,
+    `hotels?id=eq.${hotelId}&select=id,hotel_name,license_status`
+  );
+  const hotel = hotelRows?.[0];
+  if (!hotel) return json({ error: "Hotel workspace not found." }, 404, cors);
+  if (hotel.license_status === "active") return json({ error: "This hotel already has an active licence." }, 409, cors);
+  if (!["pending", "trialing", "expired"].includes(hotel.license_status)) {
+    return json({ error: "This hotel is not eligible for licence payment." }, 409, cors);
+  }
+
+  // Keep the original one-pending-payment-per-hotel rule across both gateways.
+  // A legacy manual-transfer record must be resolved by an administrator first.
+  const pendingQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`, status: "eq.pending",
+    select: "id,payment_reference,transaction_reference,checkout_url,gateway,created_at",
+    order: "created_at.desc", limit: "1"
+  });
+  const pending = (await supabaseAdminRequest(env, `hotel_license_payments?${pendingQuery}`))?.[0];
+  if (pending?.gateway === "flutterwave" && pending.checkout_url) {
+    return json({ success: true, checkout_url: pending.checkout_url, tx_ref: pending.transaction_reference || pending.payment_reference }, 200, cors);
+  }
+  if (pending?.gateway === "manual_bank_transfer") {
+    return json({ error: "A previous manual bank-transfer submission is still pending review. Contact HOSPIQ support to resolve it before starting a new checkout." }, 409, cors);
+  }
+  if (pending) return json({ error: "A licence payment is already pending. Refresh the payment status or contact HOSPIQ support." }, 409, cors);
+
+  const owner = await getHotelOwnerContact(env, hotelId);
+  const customerEmail = auth.user.email || owner?.email;
+  if (!customerEmail) return json({ error: "A verified owner email is required for checkout." }, 400, cors);
+  const txRef = `HOSPIQ-${hotelId.slice(0, 8)}-${crypto.randomUUID()}`;
+  const appUrl = (env.HOSPIQ_PUBLIC_URL || env.APP_URL).replace(/\/$/, "");
+  const redirectUrl = `${appUrl}/dashboard`;
+
+  const fwResponse = await fetch("https://api.flutterwave.com/v3/payments", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.FLW_SECRET_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      tx_ref: txRef,
+      amount: LICENSE_FEE_USD,
+      currency: "USD",
+      redirect_url: redirectUrl,
+      customer: {
+        email: customerEmail,
+        name: owner?.name || auth.user.user_metadata?.full_name || "HOSPIQ Hotel Owner"
+      },
+      customizations: {
+        title: "HOSPIQ Workspace Licence",
+        description: `One-time licence activation for ${hotel.hotel_name}`,
+        logo: `${appUrl}/favicon.png`
+      },
+      meta: { hotel_id: hotelId, product: "HOSPIQ_WORKSPACE_LICENSE" }
+    })
+  });
+  const fwPayload = await fwResponse.json().catch(() => ({}));
+  const checkoutUrl = fwPayload?.data?.link;
+  if (!fwResponse.ok || fwPayload.status !== "success" || !checkoutUrl || !/^https:\/\//i.test(checkoutUrl)) {
+    console.error("Flutterwave checkout creation failed:", fwResponse.status, fwPayload?.message || "Unknown response");
+    return json({ error: "Flutterwave could not start checkout. Please try again shortly." }, 502, cors);
+  }
+
+  try {
+    await supabaseAdminRequest(env, "hotel_license_payments", {
+      method: "POST", prefer: "return=representation",
+      body: {
+        hotel_id: hotelId,
+        payment_reference: txRef,
+        transaction_reference: txRef,
+        submitted_by: auth.user.id,
+        amount_usd: LICENSE_FEE_USD,
+        amount_ngn: null,
+        currency: "USD",
+        gateway: "flutterwave",
+        checkout_url: checkoutUrl,
+        status: "pending"
+      }
+    });
+  } catch (error) {
+    console.error("Unable to save Flutterwave checkout record:", error?.message || "Unknown error");
+    return json({ error: "Checkout was created but could not be attached to your workspace. Please contact HOSPIQ support before paying." }, 500, cors);
+  }
+
+  return json({ success: true, checkout_url: checkoutUrl, tx_ref: txRef, amount: LICENSE_FEE_USD, currency: "USD" }, 201, cors);
+}
+
+async function verifyLicenseCheckoutReturn(request, env, cors) {
+  const auth = await requireUser(request, env, cors);
+  if (auth.error) return auth.error;
+  const body = await readJsonBody(request);
+  const txRef = cleanText(body?.tx_ref, 120);
+  const transactionId = cleanText(String(body?.transaction_id || ""), 40);
+  if (!txRef || !/^\d+$/.test(transactionId)) return json({ error: "Flutterwave transaction details are missing." }, 400, cors);
+
+  const paymentQuery = new URLSearchParams({
+    transaction_reference: `eq.${txRef}`, gateway: "eq.flutterwave",
+    select: "id,hotel_id,submitted_by,status", limit: "1"
+  });
+  const payments = await supabaseAdminRequest(env, `hotel_license_payments?${paymentQuery}`);
+  const payment = payments?.[0];
+  if (!payment) return json({ error: "Payment reference was not found." }, 404, cors);
+
+  const ownerQuery = new URLSearchParams({
+    hotel_id: `eq.${payment.hotel_id}`, user_id: `eq.${auth.user.id}`,
+    role: "eq.owner", status: "eq.active", select: "id"
+  });
+  const owners = await supabaseAdminRequest(env, `hotel_memberships?${ownerQuery}`);
+  if (!owners?.length) return json({ error: "Only the hotel owner can verify this checkout." }, 403, cors);
+
+  const result = await applyVerifiedFlutterwavePayment(env, transactionId, txRef);
+  if (!result.ok) return json({ success: false, status: "pending", message: "Payment has not yet been independently confirmed by Flutterwave." }, 202, cors);
+  return json({ success: true, status: "successful", message: "Payment verified and HOSPIQ licence activated." }, 200, cors);
+}
+
+async function flutterwaveWebhook(request, env, cors) {
+  if (!env.FLW_SECRET_KEY || !env.FLW_SECRET_HASH) {
+    return json({ error: "Flutterwave webhook is not configured." }, 503, cors);
+  }
+  const signature = request.headers.get("verif-hash") || "";
+  if (!safeEqual(signature, env.FLW_SECRET_HASH)) {
+    return json({ error: "Invalid webhook signature." }, 401, cors);
+  }
+  const event = await request.json().catch(() => null);
+  const data = event?.data || {};
+  const transactionId = String(data.id || "");
+  const txRef = String(data.tx_ref || "");
+  if (!transactionId || !txRef) return json({ received: true, ignored: true }, 200, cors);
+
+  try {
+    const result = await applyVerifiedFlutterwavePayment(env, transactionId, txRef);
+    if (!result.ok && result.reason !== "payment_not_found") {
+      console.warn("Flutterwave webhook not applied:", result.reason);
+    }
+    return json({ received: true, processed: Boolean(result.ok) }, 200, cors);
+  } catch (error) {
+    console.error("Flutterwave webhook verification error:", error?.message || "Unknown error");
+    return json({ error: "Webhook verification temporarily failed." }, 500, cors);
+  }
+}
 
 async function getLicensePaymentStatus(request, env, cors) {
   const auth = await requireUser(request, env, cors);
   if (auth.error) return auth.error;
-
   const url = new URL(request.url);
   const hotelId = cleanText(url.searchParams.get("hotel_id"), 50);
+  if (!isValidUuid(hotelId)) return json({ error: "A valid hotel workspace is required." }, 400, cors);
 
-  if (!isValidUuid(hotelId)) {
-    return json({
-      error: "A valid hotel workspace is required."
-    }, 400, cors);
-  }
-
-  const membershipQuery = new URLSearchParams({
-    hotel_id: `eq.${hotelId}`,
-    user_id: `eq.${auth.user.id}`,
-    status: "eq.active",
-    role: "eq.owner",
-    select: "id"
+  const ownerQuery = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`, user_id: `eq.${auth.user.id}`,
+    role: "eq.owner", status: "eq.active", select: "id"
   });
+  const owners = await supabaseAdminRequest(env, `hotel_memberships?${ownerQuery}`);
+  if (!owners?.length) return json({ error: "Only the active hotel owner can view licence payment details." }, 403, cors);
 
-  const memberships = await supabaseAdminRequest(
-    env,
-    `hotel_memberships?${membershipQuery}`
-  );
-
-  if (!Array.isArray(memberships) || !memberships.length) {
-    return json({
-      error: "Only the active hotel owner can view licence payment details."
-    }, 403, cors);
-  }
-
-  const paymentQuery = new URLSearchParams({
-    hotel_id: `eq.${hotelId}`,
-    select: "id,hotel_id,payment_reference,transfer_reference,sender_name,amount_ngn,currency,status,created_at,verified_at",
-    order: "created_at.desc",
-    limit: "1"
+  const query = new URLSearchParams({
+    hotel_id: `eq.${hotelId}`, gateway: "eq.flutterwave",
+    select: "id,hotel_id,payment_reference,transaction_reference,transaction_id,amount_usd,currency,gateway,status,created_at,verified_at",
+    order: "created_at.desc", limit: "1"
   });
-
-  const payments = await supabaseAdminRequest(
-    env,
-    `hotel_license_payments?${paymentQuery}`
-  );
-
+  const payments = await supabaseAdminRequest(env, `hotel_license_payments?${query}`);
   const payment = payments?.[0] || null;
-
-  if (!payment) {
-    return json({
-      success: true,
-      payment: null,
-      whatsapp_url: null,
-      message: "No licence payment has been submitted for this hotel."
-    }, 200, cors);
-  }
-
-  let whatsappUrl = null;
-
-  if (payment.status === "pending") {
-    const hotelQuery = new URLSearchParams({
-      id: `eq.${hotelId}`,
-      select: "hotel_name"
-    });
-
-    const hotels = await supabaseAdminRequest(
-      env,
-      `hotels?${hotelQuery}`
-    );
-
-    const hotelName = hotels?.[0]?.hotel_name || "HOSPIQ Hotel";
-
-    const message = [
-      "Hello JOMA'S MEDIA, I am following up on my HOSPIQ licence payment.",
-      "",
-      `Hotel: ${hotelName}`,
-      `Payment reference: ${payment.payment_reference}`,
-      `Bank transfer reference: ${payment.transfer_reference}`,
-      "Amount: NGN 100,000",
-      "",
-      "Please verify my payment and activate my HOSPIQ licence."
-    ].join("\n");
-
-    whatsappUrl =
-      `https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(message)}`;
-  }
-
   return json({
     success: true,
     payment,
-    whatsapp_url: whatsappUrl,
-    customer_message:
-      payment.status === "rejected"
-        ? "Your payment submission was not approved. Please contact JOMA'S MEDIA before submitting another payment."
-        : payment.status === "successful"
-          ? "Your payment has been verified."
-          : "Your payment is awaiting verification."
+    customer_message: !payment
+      ? "No checkout has been started for this hotel."
+      : payment.status === "successful"
+        ? "Your payment has been verified and your HOSPIQ licence is active."
+        : "Your payment is awaiting secure confirmation from Flutterwave."
   }, 200, cors);
+}
+
+// Old manual-transfer submission is intentionally disabled.
+async function submitLicensePayment(request, env, cors) {
+  return json({ error: "Manual bank-transfer licence payments are no longer accepted. Use secure Flutterwave checkout." }, 410, cors);
 }
 
 // =====================================================
@@ -2257,7 +2269,7 @@ async function listPendingPayments(request, env, cors) {
 
   const query = new URLSearchParams({
     status: "eq.pending",
-    select: "id,hotel_id,payment_reference,transfer_reference,sender_name,submitted_by,amount_ngn,currency,status,created_at",
+    select: "id,hotel_id,payment_reference,transfer_reference,sender_name,submitted_by,amount_ngn,amount_usd,currency,gateway,status,created_at",
     order: "created_at.asc",
     limit: "200"
   });
@@ -2345,7 +2357,7 @@ async function verifyLicensePayment(request, env, cors) {
   }
 
   if (
-    Number(payment.amount_ngn) !== LICENSE_FEE ||
+    Number(payment.amount_ngn) !== LEGACY_LICENSE_FEE_NGN ||
     payment.currency !== "NGN" ||
     payment.gateway !== "manual_bank_transfer"
   ) {
@@ -4894,10 +4906,17 @@ export default {
         }, 404, cors);
       }
 
+      // FLUTTERWAVE WEBHOOK: public endpoint authenticated by verif-hash
+      if (pathname === "/api/webhooks/flutterwave" && method === "POST") {
+        return await flutterwaveWebhook(request, env, cors);
+      }
+
       // LICENCE PAYMENT CONFIGURATION
       const isPaymentRoute =
         pathname.startsWith("/api/license-payment/") ||
-        pathname.startsWith("/api/admin/license-payments");
+        pathname.startsWith("/api/license-checkout/") ||
+        pathname.startsWith("/api/admin/license-payments") ||
+        pathname === "/api/webhooks/flutterwave";
 
       if (isPaymentRoute) {
         const missing = missingEnvironment(env, [
@@ -4921,6 +4940,17 @@ export default {
         return json({
           error: "Super Admin access is not configured."
         }, 503, cors);
+      }
+
+      // CREATE FLUTTERWAVE CHECKOUT
+      if (pathname === "/api/license-checkout/create" && method === "POST") {
+        return await createLicenseCheckout(request, env, cors);
+      }
+
+      // VERIFY FLUTTERWAVE RETURN (SERVER-TO-SERVER VERIFICATION)
+      if (pathname === "/api/license-checkout/verify" && method === "POST") {
+        if (!env.FLW_SECRET_KEY) return json({ error: "Flutterwave is not configured." }, 503, cors);
+        return await verifyLicenseCheckoutReturn(request, env, cors);
       }
 
       // SUBMIT LICENCE PAYMENT
