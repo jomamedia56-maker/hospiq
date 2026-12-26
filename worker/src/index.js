@@ -57,7 +57,7 @@ function getCorsHeaders(request, env) {
 
   return {
     ...(origin ? { "Access-Control-Allow-Origin": origin } : {}),
-    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
     "Vary": "Origin"
   };
@@ -1655,9 +1655,9 @@ async function inviteHotelStaff(request, env, cors, user) {
     }, 400, cors);
   }
 
-  if ((phone && phone.length < 7) || department.length < 2 || jobTitle.length < 2) {
+  if (phone.length < 7 || department.length < 2 || jobTitle.length < 2) {
     return json({
-      error: "Enter a valid phone number, department and job title."
+      error: "Phone, department and job title are required."
     }, 400, cors);
   }
 
@@ -2320,6 +2320,67 @@ async function getLicensePaymentStatus(request, env, cors) {
 // Old manual-transfer submission is intentionally disabled.
 async function submitLicensePayment(request, env, cors) {
   return json({ error: "Manual bank-transfer licence payments are no longer accepted. Use secure Flutterwave checkout." }, 410, cors);
+}
+
+// =====================================================
+// SUPER ADMIN PLATFORM CONTROL APIs
+// =====================================================
+async function writePlatformAudit(env, actorId, action, targetType, targetId, summary, beforeData = null, afterData = null) {
+  await supabaseAdminRequest(env, "platform_admin_audit_logs", { method: "POST", prefer: "return=minimal", body: { actor_id: actorId, action, target_type: targetType, target_id: targetId || null, summary, before_data: beforeData, after_data: afterData } });
+}
+async function adminOverview(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors); if (auth.error) return auth.error;
+  const [hotels, members, payments, controls] = await Promise.all([
+    supabaseAdminRequest(env, "hotels?select=id,license_status"),
+    supabaseAdminRequest(env, "hotel_memberships?select=id,status"),
+    supabaseAdminRequest(env, "hotel_license_payments?select=id,status,amount_usd,currency"),
+    supabaseAdminRequest(env, "hotel_platform_controls?select=hotel_id,account_status")
+  ]);
+  const successful = (payments || []).filter(p => p.status === "successful");
+  return json({ success: true, stats: {
+    total_hotels: (hotels || []).length,
+    active_licences: (hotels || []).filter(h => h.license_status === "active" || h.license_status === "trialing").length,
+    total_members: (members || []).filter(m => m.status === "active").length,
+    restricted_hotels: (controls || []).filter(c => c.account_status === "restricted" || c.account_status === "suspended").length,
+    pending_payments: (payments || []).filter(p => p.status === "pending").length,
+    verified_revenue_usd: successful.reduce((sum, p) => sum + (p.currency === "USD" ? Number(p.amount_usd || 0) : 0), 0)
+  } }, 200, cors);
+}
+async function adminHotels(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors); if (auth.error) return auth.error;
+  const [hotels, controls] = await Promise.all([
+    supabaseAdminRequest(env, "hotels?select=id,hotel_name,email,phone,address,city,state,country,license_status,trial_started_at,trial_ends_at,created_at&order=created_at.desc&limit=500"),
+    supabaseAdminRequest(env, "hotel_platform_controls?select=hotel_id,account_status,reason,changed_at")
+  ]);
+  return json({ success: true, hotels: (hotels || []).map(h => ({ ...h, ...(controls || []).find(c => c.hotel_id === h.id) && { account_status: controls.find(c => c.hotel_id === h.id).account_status, control_reason: controls.find(c => c.hotel_id === h.id).reason } })) }, 200, cors);
+}
+async function adminSettings(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors); if (auth.error) return auth.error;
+  if (request.method === "GET") {
+    const settings = await supabaseAdminRequest(env, "platform_settings?select=setting_key,setting_value,description,updated_at&order=setting_key.asc");
+    return json({ success: true, settings: settings || [] }, 200, cors);
+  }
+  const body = await readJsonBody(request);
+  const allowed = ["registration", "platform", "support", "branding", "licensing"];
+  if (!body || !allowed.includes(body.setting_key) || !body.setting_value || typeof body.setting_value !== "object" || Array.isArray(body.setting_value)) return json({ error: "Invalid platform setting." }, 400, cors);
+  const currentRows = await supabaseAdminRequest(env, `platform_settings?setting_key=eq.${encodeURIComponent(body.setting_key)}&select=setting_value`);
+  const before = currentRows?.[0]?.setting_value || null;
+  const saved = await supabaseAdminRequest(env, `platform_settings?setting_key=eq.${encodeURIComponent(body.setting_key)}`, { method: "PATCH", prefer: "return=representation", body: { setting_value: body.setting_value, updated_by: auth.user.id, updated_at: new Date().toISOString() } });
+  if (!saved?.length) return json({ error: "Setting was not found or could not be saved." }, 404, cors);
+  await writePlatformAudit(env, auth.user.id, "platform_setting_updated", "platform_setting", body.setting_key, `Updated platform setting: ${body.setting_key}`, before, body.setting_value);
+  return json({ success: true, setting: saved[0] }, 200, cors);
+}
+async function adminHotelControl(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors); if (auth.error) return auth.error;
+  const body = await readJsonBody(request); const id = cleanText(body?.hotel_id, 50); const status = body?.account_status; const reason = cleanText(body?.reason, 500);
+  if (!isValidUuid(id) || !["active", "restricted", "suspended"].includes(status) || !reason) return json({ error: "A valid hotel, access status and reason are required." }, 400, cors);
+  const exists = await supabaseAdminRequest(env, `hotels?id=eq.${id}&select=id,hotel_name`); if (!exists?.length) return json({ error: "Hotel workspace not found." }, 404, cors);
+  const previousRows = await supabaseAdminRequest(env, `hotel_platform_controls?hotel_id=eq.${id}&select=account_status,reason`);
+  const before = previousRows?.[0] || null;
+  const payload = { hotel_id: id, account_status: status, reason, internal_note: reason, changed_by: auth.user.id, changed_at: new Date().toISOString() };
+  const result = await supabaseAdminRequest(env, `hotel_platform_controls?hotel_id=eq.${id}`, { method: previousRows?.length ? "PATCH" : "POST", prefer: "return=representation", body: payload });
+  await writePlatformAudit(env, auth.user.id, `hotel_${status}`, "hotel", id, `${exists[0].hotel_name}: platform access set to ${status}. Reason: ${reason}`, before, payload);
+  return json({ success: true, control: result?.[0] || payload }, 200, cors);
 }
 
 // =====================================================
@@ -5063,6 +5124,16 @@ export default {
         method === "GET"
       ) {
         return await getLicensePaymentStatus(request, env, cors);
+      }
+
+      // SUPER ADMIN PLATFORM CONTROL CENTRE
+      if (pathname.startsWith("/api/admin/") && ["/api/admin/overview", "/api/admin/hotels", "/api/admin/settings", "/api/admin/hotels/control"].includes(pathname)) {
+        const missing = missingEnvironment(env, ["SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"]);
+        if (missing.length) return json({ error: "Super Admin service is not configured." }, 503, cors);
+        if (pathname === "/api/admin/overview" && method === "GET") return await adminOverview(request, env, cors);
+        if (pathname === "/api/admin/hotels" && method === "GET") return await adminHotels(request, env, cors);
+        if (pathname === "/api/admin/settings" && ["GET", "PUT"].includes(method)) return await adminSettings(request, env, cors);
+        if (pathname === "/api/admin/hotels/control" && method === "POST") return await adminHotelControl(request, env, cors);
       }
 
       // SUPER ADMIN: LIST PAYMENTS
