@@ -1,10 +1,6 @@
 
 import { supabase } from "./supabase";
-
-const API_URL = (
-  import.meta.env.VITE_API_URL ||
-  window.location.origin
-).replace(/\/+$/, "");
+import { API_BASE_URL } from "./runtime";
 
 const REQUEST_TIMEOUT = 30000;
 
@@ -102,7 +98,7 @@ export async function apiRequest(
   }, timeout);
 
   try {
-    const response = await fetch(`${API_URL}${endpoint}`, {
+    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method,
       headers: {
         Accept: "application/json",
@@ -356,7 +352,7 @@ export async function revokeHotelStaff(
 
 export async function checkApiHealth() {
   try {
-    const response = await fetch(`${API_URL}/api/health`, {
+    const response = await fetch(`${API_BASE_URL}/api/health`, {
       method: "GET",
       headers: {
         Accept: "application/json"
