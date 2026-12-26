@@ -2086,13 +2086,13 @@ async function applyVerifiedFlutterwavePayment(env, transactionId, txRef) {
   if (!payment) return { ok: false, reason: "payment_not_found" };
 
   if (payment.status === "successful") return { ok: true, already_processed: true, payment };
-  if (payment.status !== "pending" || Number(payment.amount_usd) !== LICENSE_FEE_USD || payment.currency !== "USD") {
-    return { ok: false, reason: "payment_not_pending" };
+  if (!["pending", "failed"].includes(payment.status) || Number(payment.amount_usd) !== LICENSE_FEE_USD || payment.currency !== "USD") {
+    return { ok: false, reason: "payment_not_eligible_for_verification" };
   }
 
   const updated = await supabaseAdminRequest(
     env,
-    `hotel_license_payments?id=eq.${payment.id}&status=eq.pending`,
+    `hotel_license_payments?id=eq.${payment.id}&status=in.(pending,failed)`,
     {
       method: "PATCH",
       prefer: "return=representation",
@@ -2161,7 +2161,7 @@ async function createLicenseCheckout(request, env, cors) {
   // A legacy manual-transfer record must be resolved by an administrator first.
   const pendingQuery = new URLSearchParams({
     hotel_id: `eq.${hotelId}`, status: "eq.pending",
-    select: "id,payment_reference,transaction_reference,checkout_url,gateway,created_at",
+    select: "id,payment_reference,transaction_reference,checkout_url,gateway,status,amount_usd,currency,created_at,submitted_by",
     order: "created_at.desc", limit: "1"
   });
   let pending = (await supabaseAdminRequest(env, `hotel_license_payments?${pendingQuery}`))?.[0];
@@ -2246,11 +2246,14 @@ async function createLicenseCheckout(request, env, cors) {
 // Reconcile a hosted checkout against Flutterwave before showing it as pending.
 // A missing browser redirect is not proof of failure; only a gateway failure,
 // cancellation, or an expired 10-minute checkout session is marked failed.
-async function reconcileFlutterwavePayment(env, payment) {
+async function reconcileFlutterwavePayment(env, payment, reportedStatus = "") {
   if (!payment || payment.gateway !== "flutterwave" || payment.status !== "pending") {
     return payment;
   }
   if (!env.FLW_SECRET_KEY || !payment.transaction_reference) return payment;
+
+  const normalizedReportedStatus = String(reportedStatus || "").toLowerCase();
+  const redirectConfirmsFailure = ["failed", "cancelled", "canceled"].includes(normalizedReportedStatus);
 
   const verifyUrl = new URL("https://api.flutterwave.com/v3/transactions/verify_by_reference");
   verifyUrl.searchParams.set("tx_ref", payment.transaction_reference);
@@ -2269,11 +2272,14 @@ async function reconcileFlutterwavePayment(env, payment) {
     gatewayPayload = await response.json().catch(() => ({}));
   } catch (error) {
     console.warn("Flutterwave payment reconciliation unavailable:", error?.message || "Network error");
+    if (redirectConfirmsFailure) return markFlutterwaveCheckoutFailed(env, payment, `Flutterwave redirected the customer with status: ${normalizedReportedStatus}.`);
     return payment;
   }
 
   if (!response.ok || gatewayPayload?.status !== "success" || !gatewayPayload?.data) {
-    // Do not convert provider/API errors into payment failures.
+    // An explicit Flutterwave cancellation/failure redirect is a final checkout outcome.
+    // A later independently verified successful webhook is still allowed to recover it.
+    if (redirectConfirmsFailure) return markFlutterwaveCheckoutFailed(env, payment, `Flutterwave redirected the customer with status: ${normalizedReportedStatus}.`);
     return payment;
   }
 
@@ -2306,27 +2312,35 @@ async function reconcileFlutterwavePayment(env, payment) {
     Date.now() - checkoutStarted >= 12 * 60 * 1000 &&
     gatewayStatus === "pending";
 
-  if (isGatewayFailure || sessionExpired) {
+  if (isGatewayFailure || sessionExpired || redirectConfirmsFailure) {
     const note = isGatewayFailure
       ? `Flutterwave reported checkout status: ${gatewayStatus}.`
-      : "Flutterwave checkout session expired without a successful payment.";
-    const updated = await supabaseAdminRequest(
-      env,
-      `hotel_license_payments?id=eq.${payment.id}&status=eq.pending`,
-      {
-        method: "PATCH",
-        prefer: "return=representation",
-        body: {
-          status: "failed",
-          gateway_response: transaction,
-          verification_notes: note
-        }
-      }
-    );
-    return updated?.[0] || { ...payment, status: "failed" };
+      : redirectConfirmsFailure
+        ? `Flutterwave returned the customer with status: ${normalizedReportedStatus}.`
+        : "Flutterwave checkout session expired without a successful payment.";
+    return markFlutterwaveCheckoutFailed(env, payment, note, transaction);
   }
 
   return payment;
+}
+
+async function markFlutterwaveCheckoutFailed(env, payment, note, gatewayResponse = null) {
+  const updated = await supabaseAdminRequest(
+    env,
+    `hotel_license_payments?id=eq.${payment.id}&status=eq.pending`,
+    {
+      method: "PATCH",
+      prefer: "return=representation",
+      body: {
+        status: "failed",
+        verified_by: null,
+        verified_at: null,
+        gateway_response: gatewayResponse,
+        verification_notes: note
+      }
+    }
+  );
+  return updated?.[0] || { ...payment, status: "failed" };
 }
 
 async function verifyLicenseCheckoutReturn(request, env, cors) {
@@ -2334,6 +2348,7 @@ async function verifyLicenseCheckoutReturn(request, env, cors) {
   if (auth.error) return auth.error;
   const body = await readJsonBody(request);
   const txRef = cleanText(body?.tx_ref, 120);
+  const reportedStatus = cleanText(body?.gateway_status, 30).toLowerCase();
   if (!txRef) return json({ error: "Flutterwave payment reference is missing." }, 400, cors);
 
   const paymentQuery = new URLSearchParams({
@@ -2353,7 +2368,7 @@ async function verifyLicenseCheckoutReturn(request, env, cors) {
   const owners = await supabaseAdminRequest(env, `hotel_memberships?${ownerQuery}`);
   if (!owners?.length) return json({ error: "Only the hotel owner can verify this checkout." }, 403, cors);
 
-  const reconciled = await reconcileFlutterwavePayment(env, payment);
+  const reconciled = await reconcileFlutterwavePayment(env, payment, reportedStatus);
   return json({
     success: reconciled.status === "successful",
     status: reconciled.status,
