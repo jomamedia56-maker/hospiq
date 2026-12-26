@@ -65,7 +65,7 @@ export default function AdminLogin() {
       // The Worker independently checks the authenticated user's UUID.
       await apiRequest("/api/admin/license-payments");
 
-      navigate("/admin/payments", { replace: true });
+      navigate("/admin", { replace: true });
 
     } catch (err) {
       const message = String(err.message || "").toLowerCase();
