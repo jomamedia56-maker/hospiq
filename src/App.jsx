@@ -14,6 +14,7 @@ import { motion } from "framer-motion";
 
 import Register from "./pages/Register";
 import Login from "./pages/Login";
+import ForgotPassword from "./pages/ForgotPassword";
 import AuthCallback from "./pages/AuthCallback";
 import Dashboard from "./pages/Dashboard";
 import Subscription from "./pages/Subscription";
@@ -813,10 +814,23 @@ function HotelApplicationRoutes() {
 
       <Route path="/" element={<Home />} />
 
-      <Route path="/register" element={<Register />} />
+      <Route
+        path="/register"
+        element={<Register />}
+      />
 
-      <Route path="/login" element={<Login />} />
+      <Route
+        path="/login"
+        element={<Login />}
+      />
 
+      {/* PASSWORD RESET REQUEST */}
+      <Route
+        path="/forgot-password"
+        element={<ForgotPassword />}
+      />
+
+      {/* PROTECTED HOTEL WORKSPACE */}
       <Route element={<ProtectedRoute />}>
         <Route
           path="/dashboard"
