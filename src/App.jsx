@@ -1,4 +1,3 @@
-
 import {
   Routes,
   Route,
@@ -105,7 +104,7 @@ const homepageFAQs = [
   },
   {
     question: "How much is the HOSPIQ activation fee?",
-    answer: "After the free trial, the one-time activation fee is ₦100,000 per hotel workspace. This is not a recurring subscription."
+    answer: "After the free trial, the one-time activation fee is $100 USD per hotel workspace. This is not a recurring subscription."
   },
   {
     question: "Can I access HOSPIQ on my phone?",
@@ -571,6 +570,8 @@ function Home() {
 
       </section>
 
+      {/* PRICING */}
+
       <section
         className="site-pricing section-pad"
         id="pricing"
@@ -594,7 +595,8 @@ function Home() {
 
           <div className="site-price">
             <small>ONE-TIME ACTIVATION</small>
-            <strong>₦100,000</strong>
+
+            <strong>$100 USD</strong>
 
             <span>
               Per hotel workspace · Not recurring
