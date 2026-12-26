@@ -20,6 +20,7 @@ import Subscription from "./pages/Subscription";
 
 import AdminLogin from "./pages/AdminLogin";
 import AdminPayments from "./pages/AdminPayments";
+import AdminDashboard from "./pages/AdminDashboard";
 
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
@@ -864,6 +865,8 @@ function ApplicationRoutes() {
         path="/admin/login"
         element={<AdminLogin />}
       />
+
+      <Route path="/admin" element={<SuperAdminRoute><AdminDashboard /></SuperAdminRoute>} />
 
       <Route
         path="/admin/payments"
