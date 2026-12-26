@@ -1,4 +1,8 @@
 
+/* =========================================
+   HOSPIQ SETTINGS PAGE
+========================================= */
+
 .settings-page {
   width: 100%;
   min-width: 0;
@@ -12,6 +16,8 @@
 .settings-page *::after {
   box-sizing: border-box;
 }
+
+/* HEADER */
 
 .settings-header {
   display: flex;
@@ -59,6 +65,8 @@
   border-radius: 15px;
 }
 
+/* MARQUEE */
+
 .settings-marquee {
   width: 100%;
   overflow: hidden;
@@ -98,9 +106,16 @@
 }
 
 @keyframes settingsMarquee {
-  from { transform: translateX(0); }
-  to { transform: translateX(-50%); }
+  from {
+    transform: translateX(0);
+  }
+
+  to {
+    transform: translateX(-50%);
+  }
 }
+
+/* MAIN LAYOUT */
 
 .settings-layout {
   display: grid;
@@ -110,13 +125,15 @@
 }
 
 .settings-sidebar,
-.settings-content {
+.settings-main {
   min-width: 0;
   background: #fff;
   border: 1px solid #e8edf4;
   border-radius: 17px;
   box-shadow: 0 5px 24px rgba(18, 35, 67, 0.045);
 }
+
+/* SIDEBAR */
 
 .settings-sidebar {
   padding: 16px 12px;
@@ -178,38 +195,11 @@
   opacity: 1;
 }
 
-.settings-sidebar-footer {
-  margin-top: 24px;
-  padding: 16px 12px 9px;
-  border-top: 1px solid #edf0f5;
-}
+/* MAIN CONTENT */
 
-.settings-sidebar-footer-icon {
-  width: 35px;
-  height: 35px;
-  display: grid;
-  place-items: center;
-  color: #315ce8;
-  background: #edf2ff;
-  border-radius: 10px;
-  margin-bottom: 11px;
-}
-
-.settings-sidebar-footer strong {
-  display: block;
-  color: #1c2940;
-  font-size: 11px;
-}
-
-.settings-sidebar-footer p {
-  color: #8993a5;
-  font-size: 10px;
-  line-height: 1.6;
-  margin: 5px 0 0;
-}
-
-.settings-content {
+.settings-main {
   padding: 25px;
+  overflow: hidden;
 }
 
 .settings-section-heading {
@@ -235,6 +225,8 @@
   line-height: 1.6;
   margin: 7px 0 0;
 }
+
+/* HOTEL PROFILE */
 
 .settings-profile-banner {
   display: flex;
@@ -305,6 +297,8 @@
   border-radius: 50%;
   background: #28a568;
 }
+
+/* FORM FIELDS */
 
 .settings-form-grid {
   display: grid;
@@ -377,6 +371,12 @@
   cursor: pointer;
 }
 
+.settings-input-wrap input:disabled,
+.settings-input-wrap select:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
 .settings-field textarea {
   width: 100%;
   display: block;
@@ -399,12 +399,19 @@
   box-shadow: 0 0 0 3px rgba(49, 92, 232, 0.08);
 }
 
+.settings-field textarea:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
 .settings-field small {
   display: block;
   color: #9aa4b4;
   font-size: 10px;
   margin-top: 6px;
 }
+
+/* INFORMATION MESSAGES */
 
 .settings-info-note,
 .settings-inline-alert {
@@ -436,6 +443,8 @@
 .settings-inline-alert svg {
   color: #c08a21;
 }
+
+/* NOTIFICATION OPTIONS */
 
 .settings-option-list {
   border: 1px solid #e9edf3;
@@ -486,6 +495,8 @@
   margin: 4px 0 0;
 }
 
+/* TOGGLE */
+
 .settings-toggle {
   width: 41px;
   height: 23px;
@@ -522,6 +533,8 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* SECURITY */
 
 .settings-security-card {
   display: flex;
@@ -571,6 +584,8 @@
   font-weight: 800;
   white-space: nowrap;
 }
+
+/* ACCOUNT */
 
 .settings-account-card {
   display: flex;
@@ -673,60 +688,106 @@
   margin-top: 4px;
 }
 
-.settings-content-footer {
+/* =========================================
+   SAVE AND RELOAD ACTIONS
+========================================= */
+
+.settings-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 30px;
+  padding: 20px;
+  background: #ffffff;
+  border: 1px solid #e8edf5;
+  border-radius: 16px;
+  box-shadow: 0 6px 22px rgba(18, 35, 67, 0.045);
+}
+
+.settings-save-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 15px;
-  border-top: 1px solid #edf0f5;
-  margin-top: 25px;
-  padding-top: 19px;
+  gap: 18px;
 }
 
-.settings-content-footer > span {
+.settings-save-message {
   display: flex;
   align-items: center;
-  gap: 7px;
-  color: #8a95a8;
-  font-size: 10px;
-  line-height: 1.5;
+  gap: 9px;
+  color: #718096;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
-.settings-content-footer > span svg {
+.settings-save-message svg {
   flex-shrink: 0;
   color: #315ce8;
 }
 
-.settings-save-button {
-  min-height: 42px;
+.settings-save-btn,
+.settings-refresh-btn {
+  min-height: 48px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 9px;
-  padding: 0 17px;
-  border: 0;
-  border-radius: 9px;
-  background: #315ce8;
-  color: #fff;
-  font: inherit;
-  font-size: 11px;
+  gap: 10px;
+  padding: 0 20px;
+  border-radius: 11px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 800;
   cursor: pointer;
-  box-shadow: 0 5px 12px rgba(49, 92, 232, 0.17);
-  transition: 0.2s ease;
-  white-space: nowrap;
+  transition: all 0.22s ease;
 }
 
-.settings-save-button:hover {
-  background: #2148ca;
+.settings-save-btn {
+  flex-shrink: 0;
+  color: #ffffff;
+  background: linear-gradient(110deg, #123bd8, #315ce8);
+  border: 1px solid #315ce8;
+  box-shadow: 0 6px 15px rgba(49, 92, 232, 0.2);
+}
+
+.settings-save-btn:hover:not(:disabled) {
+  background: linear-gradient(110deg, #0e2fb4, #244bd0);
+  box-shadow: 0 9px 20px rgba(49, 92, 232, 0.27);
   transform: translateY(-2px);
 }
 
-.settings-save-button:disabled {
-  opacity: 0.6;
+.settings-refresh-btn {
+  width: 100%;
+  color: #315ce8;
+  background: #f5f7ff;
+  border: 1px solid #dce5ff;
+}
+
+.settings-refresh-btn:hover:not(:disabled) {
+  color: #183bb5;
+  background: #eaf0ff;
+  border-color: #b9caff;
+}
+
+.settings-save-btn:disabled,
+.settings-refresh-btn:disabled {
+  opacity: 0.55;
   cursor: not-allowed;
   transform: none;
+  box-shadow: none;
 }
+
+.settings-save-btn:focus-visible,
+.settings-refresh-btn:focus-visible {
+  outline: 3px solid rgba(49, 92, 232, 0.2);
+  outline-offset: 3px;
+}
+
+.settings-save-btn svg,
+.settings-refresh-btn svg {
+  flex-shrink: 0;
+}
+
+/* NOTICES */
 
 .settings-notice {
   display: flex;
@@ -734,12 +795,22 @@
   gap: 10px;
   padding: 13px 15px;
   margin-bottom: 17px;
-  color: #775c22;
-  background: #fff8e8;
-  border: 1px solid #f4e5bd;
+  border: 1px solid;
   border-radius: 10px;
   font-size: 11px;
   line-height: 1.6;
+}
+
+.settings-notice.success {
+  color: #247c52;
+  background: #eaf8f0;
+  border-color: #ccebd9;
+}
+
+.settings-notice.error {
+  color: #a44444;
+  background: #fff1f1;
+  border-color: #f2d2d2;
 }
 
 .settings-notice > svg {
@@ -761,6 +832,8 @@
   cursor: pointer;
 }
 
+/* LOADING */
+
 .settings-loading {
   min-height: 250px;
   display: flex;
@@ -776,8 +849,12 @@
 }
 
 @keyframes settingsSpin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
+
+/* FOOTER */
 
 .settings-footer {
   display: flex;
@@ -792,16 +869,24 @@
   letter-spacing: 0.8px;
 }
 
+/* =========================================
+   TABLET
+========================================= */
+
 @media (max-width: 900px) {
   .settings-layout {
     grid-template-columns: 205px minmax(0, 1fr);
     gap: 13px;
   }
 
-  .settings-content {
+  .settings-main {
     padding: 19px;
   }
 }
+
+/* =========================================
+   MOBILE
+========================================= */
 
 @media (max-width: 680px) {
   .settings-layout {
@@ -821,8 +906,7 @@
     display: none;
   }
 
-  .settings-sidebar-heading,
-  .settings-sidebar-footer {
+  .settings-sidebar-heading {
     display: none;
   }
 
@@ -843,7 +927,7 @@
     display: none;
   }
 
-  .settings-content {
+  .settings-main {
     padding: 17px;
   }
 
@@ -864,15 +948,31 @@
     margin-left: 66px;
   }
 
-  .settings-content-footer {
-    align-items: stretch;
+  .settings-save-row {
     flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
   }
 
-  .settings-save-button {
+  .settings-save-message {
+    font-size: 11px;
+  }
+
+  .settings-save-btn,
+  .settings-refresh-btn {
     width: 100%;
+    min-height: 49px;
+    font-size: 12px;
+  }
+
+  .settings-actions {
+    padding: 15px;
+    margin-top: 23px;
+    border-radius: 13px;
   }
 }
+
+/* SMALL MOBILE */
 
 @media (max-width: 420px) {
   .settings-header h2 {
@@ -910,6 +1010,8 @@
     align-items: flex-start;
   }
 }
+
+/* REDUCED MOTION */
 
 @media (prefers-reduced-motion: reduce) {
   .settings-marquee-track {
