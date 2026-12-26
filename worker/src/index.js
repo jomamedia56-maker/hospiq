@@ -670,6 +670,69 @@ async function getUserWorkspaces(user, env) {
 }
 
 // =====================================================
+// OWNER WELCOME EMAIL
+// Sent once when an owner first opens their workspace after login.
+// Uses hotel_email_events for deduplication (migration 018).
+// =====================================================
+
+async function sendWelcomeEmailForUser(user, env) {
+  const workspaces = await getUserWorkspaces(user, env);
+  const ownedWorkspaces = workspaces.filter(item =>
+    item.role === "owner" && item.hotel?.id
+  );
+
+  if (!ownedWorkspaces.length) {
+    return { sent: 0, skipped: true, reason: "No owner workspace found." };
+  }
+
+  const appUrl = (env.APP_URL || "https://hospiq.name.ng").replace(/\/$/, "");
+  let sent = 0;
+  let duplicates = 0;
+  let skipped = 0;
+
+  for (const workspace of ownedWorkspaces) {
+    const hotel = workspace.hotel;
+    const hotelName = escapeEmailHtml(hotel.hotel_name || "your hotel");
+
+    const result = await sendHotelEmailOnce(env, hotel.id, "welcome_v1", {
+      subject: `Welcome to HOSPIQ | ${hotel.hotel_name || "Your Hotel"} Workspace`,
+      preheader: "Your HOSPIQ workspace is ready. Here is how to get started.",
+      heading: "Welcome to HOSPIQ",
+      message: `
+        <p>Congratulations on setting up <strong>${hotelName}</strong> on HOSPIQ. Your hotel workspace brings essential front-desk and day-to-day hotel operations together in one place.</p>
+        <p>Use this quick guide to get your workspace ready:</p>
+        <h2 style="font-size:17px;color:#071426;margin:22px 0 8px">What you can manage with HOSPIQ</h2>
+        <ul style="padding-left:22px;margin:8px 0 18px">
+          <li style="margin-bottom:9px"><strong>Rooms and room categories:</strong> Create room categories, add rooms, set rates and monitor room status.</li>
+          <li style="margin-bottom:9px"><strong>Bookings and front desk:</strong> Register bookings, manage guest arrivals and departures, and follow booking status.</li>
+          <li style="margin-bottom:9px"><strong>Guest records:</strong> Keep guest information organised and accessible to authorised team members.</li>
+          <li style="margin-bottom:9px"><strong>Payments:</strong> Record and review payments associated with hotel bookings.</li>
+          <li style="margin-bottom:9px"><strong>Staff management:</strong> Invite team members and assign the appropriate manager or receptionist access.</li>
+          <li style="margin-bottom:9px"><strong>Reports:</strong> Review available operational and financial summaries to understand hotel activity.</li>
+        </ul>
+        <h2 style="font-size:17px;color:#071426;margin:22px 0 8px">Your recommended setup checklist</h2>
+        <ol style="padding-left:22px;margin:8px 0 18px">
+          <li style="margin-bottom:8px">Confirm your hotel profile and workspace details.</li>
+          <li style="margin-bottom:8px">Create your room categories and enter your rooms.</li>
+          <li style="margin-bottom:8px">Review room rates and room availability.</li>
+          <li style="margin-bottom:8px">Invite your managers and front-desk receptionists.</li>
+          <li style="margin-bottom:8px">Show your team how to record bookings, guest check-ins, check-outs and payments.</li>
+        </ol>
+        <p>As the hotel owner, you remain in control of workspace management and staff access. Give each team member only the access needed for their role.</p>
+        <p style="margin-top:22px"><a href="${escapeEmailHtml(appUrl)}/dashboard" style="display:inline-block;background:#003BFF;color:#ffffff;text-decoration:none;font-weight:700;padding:13px 22px;border-radius:7px">Open Your HOSPIQ Workspace</a></p>
+      `,
+      details: `<strong>Your workspace:</strong> ${hotelName}<br><strong>Free trial:</strong> 7 days from successful registration and email verification.<br><strong>After the trial:</strong> One-time activation fee of $100 USD per hotel workspace. There is no recurring subscription fee under the current licence plan.<br><strong>Access:</strong> If the trial expires before activation, existing records remain available in read-only mode while operational actions are restricted.`
+    });
+
+    if (result.sent) sent += 1;
+    else if (result.duplicate) duplicates += 1;
+    else skipped += 1;
+  }
+
+  return { sent, duplicates, skipped, workspace_count: ownedWorkspaces.length };
+}
+
+// =====================================================
 // HOTEL ACCESS AND PERMISSIONS
 // =====================================================
 
@@ -4668,6 +4731,39 @@ export default {
         }
 
         return await registerHotel(request, env, cors);
+      }
+
+      // OWNER WELCOME EMAIL (call after a successful first login)
+      if (pathname === "/api/welcome-email" && method === "POST") {
+        const missing = missingEnvironment(env, [
+          "SUPABASE_URL",
+          "SUPABASE_ANON_KEY",
+          "SUPABASE_SERVICE_ROLE_KEY"
+        ]);
+
+        if (missing.length) {
+          return json({ error: "Welcome email service is not configured." }, 503, cors);
+        }
+
+        const auth = await requireUser(request, env, cors);
+        if (auth.error) return auth.error;
+
+        if (!env.RESEND_API_KEY || !env.RESEND_FROM_EMAIL) {
+          return json({
+            success: false,
+            sent: 0,
+            message: "Email delivery is not configured."
+          }, 200, cors);
+        }
+
+        const result = await sendWelcomeEmailForUser(auth.user, env);
+        return json({
+          success: true,
+          message: result.sent
+            ? "Welcome email sent."
+            : "No new welcome email was sent.",
+          ...result
+        }, 200, cors);
       }
 
       // USER WORKSPACE
