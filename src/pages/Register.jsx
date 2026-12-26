@@ -1,5 +1,6 @@
 
 import "./Register.css";
+import { API_BASE_URL } from "../lib/runtime";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -21,7 +22,6 @@ import {
   Check
 } from "lucide-react";
 
-const API_URL = window.location.origin;
 
 const fields = [
   {
@@ -174,7 +174,7 @@ export default function Register() {
         ...registrationData
       } = form;
 
-      const response = await fetch(`${API_URL}/api/register`, {
+      const response = await fetch(`${API_BASE_URL}/api/register`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

@@ -17,9 +17,9 @@ import {
 } from "lucide-react";
 
 import { supabase } from "../lib/supabase";
+import { API_BASE_URL } from "../lib/runtime";
 import "./Login.css";
 
-const API_URL = window.location.origin;
 
 export default function Login() {
   const navigate = useNavigate();
@@ -94,7 +94,7 @@ export default function Login() {
       };
 
       // Confirm that the authenticated account has a workspace.
-      const response = await fetch(`${API_URL}/api/me`, {
+      const response = await fetch(`${API_BASE_URL}/api/me`, {
         method: "GET",
         headers
       });
@@ -125,7 +125,7 @@ export default function Login() {
       // Trigger the deduplicated welcome email.
       // Failure here must never block a valid login.
       try {
-        await fetch(`${API_URL}/api/welcome-email`, {
+        await fetch(`${API_BASE_URL}/api/welcome-email`, {
           method: "POST",
           headers: {
             ...headers,
