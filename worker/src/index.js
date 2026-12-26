@@ -770,7 +770,7 @@ function checkRoomPermission(access, body, isCreate = false) {
       };
     }
 
-    const keys = Object.keys(body || {});
+    const keys = Object.keys(body || {}).filter(key => key !== "hotel_id");
 
     if (keys.length !== 1 || keys[0] !== "status") {
       return {
@@ -3076,6 +3076,9 @@ async function listFinancialRequests(request, env, cors, user) {
   const result = await getModuleAccess(request, env, cors, user);
   if (result.error) return result.error;
 
+  const permissionError = requireModuleManager(result.access, cors, false);
+  if (permissionError) return permissionError;
+
   const rows = await getRows(env, "financial_action_requests", result.hotelId, {
     select: "*",
     order: "created_at.desc",
@@ -3198,6 +3201,9 @@ async function completeFinancialRequest(request, env, cors, user, requestId) {
 async function listInventory(request, env, cors, user) {
   const result = await getModuleAccess(request, env, cors, user);
   if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors, false);
+  if (permissionError) return permissionError;
 
   const [items, movements] = await Promise.all([
     getRows(env, "inventory_items", result.hotelId, {
@@ -3426,17 +3432,36 @@ async function createMaintenanceTask(request, env, cors, user) {
   const result = await getModuleAccess(request, env, cors, user, body);
   if (result.error) return result.error;
 
-  const permissionError = requireModuleManager(result.access, cors);
-  if (permissionError) return permissionError;
+  const isReceptionist = result.access.membership.role === "receptionist";
+  if (isReceptionist) {
+    const allowedFields = new Set([
+      "hotel_id", "title", "location", "category", "priority", "description"
+    ]);
+    if (Object.keys(body).some(key => !allowedFields.has(key))) {
+      return json({
+        error: "Receptionists can only report a maintenance issue. Managers handle assignments and due dates."
+      }, 403, cors);
+    }
+    if (!requireOperationalAccess(result.access)) {
+      return json({
+        error: "Your hotel licence or free trial has expired. Renew your licence to submit maintenance reports."
+      }, 403, cors);
+    }
+  } else {
+    const permissionError = requireModuleManager(result.access, cors);
+    if (permissionError) return permissionError;
+  }
 
   const title = cleanText(body.title, 180);
   const location = nullableText(body.location, 150);
   const category = cleanText(body.category || "General", 80);
   const priority = cleanText(body.priority || "Medium", 20);
-  const technician = nullableText(body.technician, 120);
-  const dueDate = body.due_date === null || body.due_date === ""
+  const technician = isReceptionist ? null : nullableText(body.technician, 120);
+  const dueDate = isReceptionist
     ? null
-    : cleanText(body.due_date, 10);
+    : (body.due_date === null || body.due_date === ""
+      ? null
+      : cleanText(body.due_date, 10));
   const description = nullableText(body.description, 2000);
 
   if (
@@ -3957,6 +3982,9 @@ async function createRestaurantOrder(request, env, cors, user) {
 async function getHotelSettings(request, env, cors, user) {
   const result = await getModuleAccess(request, env, cors, user);
   if (result.error) return result.error;
+
+  const permissionError = requireModuleManager(result.access, cors, false);
+  if (permissionError) return permissionError;
 
   const query = new URLSearchParams({
     hotel_id: `eq.${result.hotelId}`,
