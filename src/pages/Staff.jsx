@@ -281,8 +281,8 @@ export default function Staff() {
     setShowInvite(true);
   }
 
-  function closeModal() {
-    if (saving) return;
+  function closeModal(force = false) {
+    if (saving && !force) return;
     setShowInvite(false);
     setEditingStaff(null);
     setForm(EMPTY_FORM);
@@ -356,7 +356,7 @@ export default function Staff() {
         });
       }
 
-      closeModal();
+      closeModal(true);
       await loadStaff(true);
     } catch (err) {
       setNotice({
@@ -927,6 +927,8 @@ export default function Staff() {
                           value={form.job_title}
                           onChange={event => updateForm("job_title", event.target.value)}
                           placeholder="e.g. Front Desk Officer"
+                          required
+                          minLength={2}
                           maxLength={100}
                         />
                       </label>
