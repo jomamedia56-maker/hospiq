@@ -1,109 +1,167 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   ArrowLeft,
   CheckCircle2,
   Clock3,
-  CreditCard,
   ShieldCheck,
   AlertTriangle,
   RefreshCw,
   Building2,
-  Copy,
-  MessageCircle,
-  Send,
   LockKeyhole,
-  XCircle
+  CreditCard,
+  ExternalLink
 } from "lucide-react";
 
 import { useWorkspace } from "../context/WorkspaceContext";
 import { apiRequest } from "../lib/api";
 import "./Subscription.css";
 
-const ACCOUNT_NUMBER = "6100337072";
+const LICENSE_PRICE_USD = 100;
 
-const formatDate = (value) => {
+const formatDate = value => {
   if (!value) return "Not available";
 
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) return "Not available";
 
-  return date.toLocaleDateString("en-NG", {
+  return date.toLocaleDateString("en-US", {
     day: "numeric",
     month: "long",
     year: "numeric"
   });
 };
 
-const formatMoney = (value) =>
-  `₦${Number(value || 100000).toLocaleString("en-NG")}`;
+const formatUSD = value =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2
+  }).format(Number(value || LICENSE_PRICE_USD));
 
 function LicenseCard({ workspace, index, refreshWorkspace }) {
   const hotel = workspace.hotel || {};
   const license = workspace.license || {};
 
-  const [senderName, setSenderName] = useState("");
-  const [bankReference, setBankReference] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [loadingPayment, setLoadingPayment] = useState(false);
-  const [error, setError] = useState("");
   const [payment, setPayment] = useState(null);
-  const [customerMessage, setCustomerMessage] = useState("");
-  const [whatsappUrl, setWhatsappUrl] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [loadingPayment, setLoadingPayment] = useState(false);
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  const active = license.status === "active";
+  const hotelId = hotel.id;
+  const isOwner = workspace.role === "owner";
+
+  const active =
+    license.status === "active" ||
+    hotel.license_status === "active";
 
   const expired =
     license.status === "expired" ||
+    hotel.license_status === "expired" ||
     license.trial_expired === true;
 
-  const isOwner = workspace.role === "owner";
-
   const trialDays = Number(
-    license.trial_days_remaining ?? hotel.trial_days_remaining ?? 0
+    license.trial_days_remaining ??
+    hotel.trial_days_remaining ??
+    0
   );
 
-  const amount =
-    license.license_amount_ngn ||
-    hotel.license_amount_ngn ||
-    100000;
-
-  const trialEnds =
-    license.trial_ends_at || hotel.trial_ends_at;
-
-  const trialStarted =
-    license.trial_started_at || hotel.trial_started_at;
+  const trialEnds = license.trial_ends_at || hotel.trial_ends_at;
+  const trialStarted = license.trial_started_at || hotel.trial_started_at;
 
   const progress = Math.max(
     0,
     Math.min(100, (trialDays / 7) * 100)
   );
 
-  const paymentPending =
-    payment?.payment_status === "pending";
+  const paymentPending = payment?.status === "pending";
+  const paymentSuccessful = payment?.status === "successful";
+  const paymentFailed =
+    payment?.status === "failed" ||
+    payment?.status === "cancelled";
 
-  const paymentRejected =
-    payment?.payment_status === "rejected";
+  const loadPaymentStatus = useCallback(async () => {
+    if (!hotelId || !isOwner) return;
 
-  const paymentSuccessful =
-    payment?.payment_status === "successful";
+    setLoadingPayment(true);
+    setError("");
+
+    try {
+      const result = await apiRequest(
+        `/api/license-payment/status?hotel_id=${encodeURIComponent(hotelId)}`
+      );
+
+      setPayment(result.payment || null);
+    } catch (err) {
+      setError(
+        err.message || "Unable to retrieve your payment status."
+      );
+    } finally {
+      setLoadingPayment(false);
+    }
+  }, [hotelId, isOwner]);
+
+  useEffect(() => {
+    loadPaymentStatus();
+  }, [loadPaymentStatus]);
+
+  const startCheckout = async () => {
+    if (!isOwner) {
+      setError("Only the hotel owner can purchase the licence.");
+      return;
+    }
+
+    if (active) return;
+
+    setCheckoutLoading(true);
+    setError("");
+    setNotice("");
+
+    try {
+      const result = await apiRequest(
+        "/api/license-checkout/create",
+        {
+          method: "POST",
+          body: {
+            hotel_id: hotelId
+          }
+        }
+      );
+
+      if (!result?.checkout_url) {
+        throw new Error(
+          "Secure checkout could not be started. Please try again."
+        );
+      }
+
+      window.location.assign(result.checkout_url);
+    } catch (err) {
+      setError(
+        err.message || "Unable to start secure checkout."
+      );
+      setCheckoutLoading(false);
+    }
+  };
+
+  const refreshStatus = async () => {
+    await loadPaymentStatus();
+    await refreshWorkspace?.();
+    setNotice("Your licence information has been refreshed.");
+  };
 
   let statusLabel = "Trial active";
   let statusClass = "trial";
 
-  if (active || paymentSuccessful) {
-    statusLabel = "Licensed";
+  if (active) {
+    statusLabel = "Licence active";
     statusClass = "active";
   } else if (paymentPending) {
-    statusLabel = "Payment pending";
+    statusLabel = "Payment processing";
     statusClass = "pending";
-  } else if (paymentRejected) {
-    statusLabel = "Payment rejected";
-    statusClass = "expired";
   } else if (expired) {
     statusLabel = "Trial expired";
     statusClass = "expired";
@@ -112,239 +170,12 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
     statusClass = "pending";
   }
 
-  const updatePaymentState = (result) => {
-    setPayment(result.payment || null);
-    setWhatsappUrl(result.whatsapp_url || "");
-    setCustomerMessage(result.customer_message || "");
-  };
-
-  // Restore payment status when the workspace loads.
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadPaymentStatus = async () => {
-      if (!hotel.id || !isOwner) return;
-
-      setLoadingPayment(true);
-
-      try {
-        const result = await apiRequest(
-          `/api/license-payment/status?hotel_id=${encodeURIComponent(hotel.id)}`
-        );
-
-        if (cancelled) return;
-
-        updatePaymentState(result);
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err.message || "Unable to retrieve your payment status."
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingPayment(false);
-        }
-      }
-    };
-
-    loadPaymentStatus();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [hotel.id, isOwner]);
-
-  const handleCopyAccount = async () => {
-    try {
-      await navigator.clipboard.writeText(ACCOUNT_NUMBER);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setError(
-        "Unable to copy account number. Please copy it manually."
-      );
-    }
-  };
-
-  const handlePaymentSubmission = async (event) => {
-    event.preventDefault();
-    setError("");
-
-    if (!isOwner) {
-      setError("Only the hotel owner can submit licence payments.");
-      return;
-    }
-
-    if (paymentPending) {
-      setError("A payment is already awaiting verification.");
-      return;
-    }
-
-    if (!senderName.trim() || !bankReference.trim()) {
-      setError(
-        "Enter the sender's name and bank transfer reference."
-      );
-      return;
-    }
-
-    setSubmitting(true);
-
-    try {
-      const result = await apiRequest(
-        "/api/license-payment/submit",
-        {
-          method: "POST",
-          body: {
-            hotel_id: hotel.id,
-            sender_name: senderName.trim(),
-            bank_transfer_reference: bankReference.trim()
-          }
-        }
-      );
-
-      setPayment(result.payment || null);
-      setWhatsappUrl(result.whatsapp_url || "");
-      setCustomerMessage(
-        "Your payment submission has been received and is awaiting independent verification."
-      );
-
-      setSenderName("");
-      setBankReference("");
-      setError("");
-    } catch (err) {
-      setError(err.message || "Payment submission failed.");
-
-      // Recover an existing pending payment if one already exists.
-      try {
-        const result = await apiRequest(
-          `/api/license-payment/status?hotel_id=${encodeURIComponent(hotel.id)}`
-        );
-
-        updatePaymentState(result);
-      } catch {
-        // Keep the original submission error.
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleWhatsApp = () => {
-    if (!whatsappUrl) return;
-
-    window.open(
-      whatsappUrl,
-      "_blank",
-      "noopener,noreferrer"
-    );
-  };
-
-  const handleRefreshStatus = async () => {
-    if (!hotel.id || loadingPayment) return;
-
-    setError("");
-    setLoadingPayment(true);
-
-    try {
-      const result = await apiRequest(
-        `/api/license-payment/status?hotel_id=${encodeURIComponent(hotel.id)}`
-      );
-
-      updatePaymentState(result);
-
-      await refreshWorkspace?.();
-    } catch (err) {
-      setError(
-        err.message || "Unable to refresh payment status."
-      );
-    } finally {
-      setLoadingPayment(false);
-    }
-  };
-
-  const renderPaymentForm = (rejected = false) => (
-    <form
-      className="subscription-payment-form"
-      onSubmit={handlePaymentSubmission}
-    >
-      <div className="subscription-form-heading">
-        {rejected ? (
-          <AlertTriangle size={18} />
-        ) : (
-          <LockKeyhole size={18} />
-        )}
-
-        <strong>
-          {rejected
-            ? "SUBMIT NEW TRANSFER DETAILS"
-            : "SUBMIT YOUR TRANSFER DETAILS"}
-        </strong>
-      </div>
-
-      <label htmlFor={`sender-${hotel.id}`}>
-        Account holder / sender name
-      </label>
-
-      <input
-        id={`sender-${hotel.id}`}
-        type="text"
-        value={senderName}
-        onChange={(event) => setSenderName(event.target.value)}
-        placeholder="Name used for the transfer"
-        maxLength={120}
-        required
-        disabled={submitting}
-      />
-
-      <label htmlFor={`reference-${hotel.id}`}>
-        Bank transfer reference
-      </label>
-
-      <input
-        id={`reference-${hotel.id}`}
-        type="text"
-        value={bankReference}
-        onChange={(event) => setBankReference(event.target.value)}
-        placeholder="Enter your transfer reference"
-        maxLength={120}
-        required
-        disabled={submitting}
-      />
-
-      <button
-        type="submit"
-        className="subscription-submit-button"
-        disabled={submitting}
-      >
-        {submitting ? (
-          <>
-            <RefreshCw className="subscription-spin" size={18} />
-            SUBMITTING...
-          </>
-        ) : (
-          <>
-            <Send size={18} />
-            {rejected
-              ? "SUBMIT NEW DETAILS"
-              : "SUBMIT TRANSFER DETAILS"}
-          </>
-        )}
-      </button>
-
-      <p className="subscription-security-note">
-        Submitting details does not activate your licence.
-        JOMA'S MEDIA must independently verify the actual bank credit.
-      </p>
-    </form>
-  );
-
   return (
     <motion.article
       className="subscription-card"
-      initial={{ opacity: 0, y: 25 }}
+      initial={{ opacity: 0, y: 22 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: index * 0.12 }}
+      transition={{ delay: index * 0.1 }}
     >
       <div className="subscription-card-top">
         <div className="subscription-hotel-icon">
@@ -356,22 +187,37 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
         </span>
       </div>
 
-      <h2>{hotel.hotel_name || "Hotel workspace"}</h2>
-
-      <p className="subscription-role">
-        Workspace role: {workspace.role || "Member"}
-      </p>
+      <div className="subscription-hotel-heading">
+        <h2>{hotel.hotel_name || "Hotel workspace"}</h2>
+        <p>
+          Workspace role: {workspace.role || "Member"}
+        </p>
+      </div>
 
       <div className="subscription-price">
-        <span>One-time software licence</span>
-        <strong>{formatMoney(amount)}</strong>
+        <span>ONE-TIME SOFTWARE LICENCE</span>
+
+        <strong>{formatUSD(LICENSE_PRICE_USD)}</strong>
+
         <small>
-          Per hotel workspace. Not a recurring subscription.
+          Per hotel workspace. No recurring monthly subscription.
         </small>
+
+        <div className="subscription-price-divider" />
+
+        <div className="subscription-price-detail">
+          <span>Licence duration</span>
+          <strong>One-time activation</strong>
+        </div>
+
+        <div className="subscription-price-detail">
+          <span>Currency</span>
+          <strong>USD ($)</strong>
+        </div>
       </div>
 
       {!active && !expired && license.status === "trialing" && (
-        <div className="subscription-trial">
+        <section className="subscription-trial">
           <div className="subscription-trial-heading">
             <span>
               <Clock3 size={16} />
@@ -391,13 +237,16 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
             <span>Started: {formatDate(trialStarted)}</span>
             <span>Ends: {formatDate(trialEnds)}</span>
           </div>
-        </div>
+        </section>
       )}
 
       {active && (
         <div className="subscription-message success">
           <CheckCircle2 size={19} />
-          <span>Your hotel workspace licence is active.</span>
+          <span>
+            Your hotel workspace licence is active.
+            You have full operational access.
+          </span>
         </div>
       )}
 
@@ -405,32 +254,20 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
         <div className="subscription-message warning">
           <AlertTriangle size={19} />
           <span>
-            Your free trial has ended. Operational access is restricted.
+            Your free trial has ended. Operational actions are
+            restricted until your licence is activated.
             Your existing records remain preserved.
           </span>
         </div>
       )}
 
-      {paymentPending && (
+      {paymentPending && !active && (
         <div className="subscription-message pending">
           <Clock3 size={19} />
           <span>
-            Your payment has been submitted and is awaiting
-            independent verification by JOMA'S MEDIA.
+            Your payment is being processed. Please allow
+            verification to complete before trying again.
           </span>
-        </div>
-      )}
-
-      {paymentRejected && (
-        <div className="subscription-message warning">
-          <XCircle size={19} />
-          <div>
-            <strong>PAYMENT SUBMISSION REJECTED</strong>
-            <p>
-              {customerMessage ||
-                "Your payment submission was not approved. Please contact JOMA'S MEDIA for clarification."}
-            </p>
-          </div>
         </div>
       )}
 
@@ -438,181 +275,152 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
         <div className="subscription-message success">
           <CheckCircle2 size={19} />
           <span>
-            Payment verification succeeded. Refresh your workspace
-            information to retrieve the latest licence status.
+            Payment received. Refresh your workspace licence
+            status to retrieve the latest activation information.
+          </span>
+        </div>
+      )}
+
+      {paymentFailed && (
+        <div className="subscription-message warning">
+          <AlertTriangle size={19} />
+          <span>
+            The previous checkout was not completed.
+            You can safely start a new checkout.
           </span>
         </div>
       )}
 
       <div className="subscription-features">
-        <p><CheckCircle2 size={16} /> One hotel workspace</p>
-        <p><CheckCircle2 size={16} /> Multiple staff accounts</p>
-        <p><CheckCircle2 size={16} /> Hotel operations and reports</p>
-        <p><CheckCircle2 size={16} /> One-time licence payment</p>
+        <div>
+          <CheckCircle2 size={17} />
+          <span>Complete hotel workspace</span>
+        </div>
+        <div>
+          <CheckCircle2 size={17} />
+          <span>Multiple staff accounts</span>
+        </div>
+        <div>
+          <CheckCircle2 size={17} />
+          <span>Room and reservation management</span>
+        </div>
+        <div>
+          <CheckCircle2 size={17} />
+          <span>Payments, reports and hotel operations</span>
+        </div>
+        <div>
+          <CheckCircle2 size={17} />
+          <span>One-time licence activation</span>
+        </div>
       </div>
 
-      {!active && !paymentSuccessful && (
-        <div className="subscription-bank-payment">
-          <div className="subscription-payment-heading">
-            <CreditCard size={20} />
-            <div>
-              <strong>PAY BY BANK TRANSFER</strong>
-              <p>
-                Transfer the exact licence fee to the account below.
-              </p>
-            </div>
+      {!active && !paymentPending && !paymentSuccessful && (
+        <section className="subscription-checkout">
+          <div className="subscription-checkout-icon">
+            <LockKeyhole size={23} />
           </div>
 
-          <div className="subscription-bank-details">
-            <div>
-              <span>Bank</span>
-              <strong>OPay</strong>
-            </div>
-
-            <div>
-              <span>Account name</span>
-              <strong>JOMAS MEDIA</strong>
-            </div>
-
-            <div>
-              <span>Account number</span>
-              <div className="subscription-account-number">
-                <strong>{ACCOUNT_NUMBER}</strong>
-
-                <button
-                  type="button"
-                  onClick={handleCopyAccount}
-                  aria-label="Copy account number"
-                >
-                  {copied ? (
-                    <CheckCircle2 size={17} />
-                  ) : (
-                    <Copy size={17} />
-                  )}
-
-                  {copied ? "Copied" : "Copy"}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <span>Amount to transfer</span>
-              <strong className="subscription-transfer-amount">
-                {formatMoney(amount)}
-              </strong>
-            </div>
+          <div className="subscription-checkout-heading">
+            <h3>Activate Your HOSPIQ Licence</h3>
+            <p>
+              Complete your payment through our secure checkout
+              to activate your hotel workspace.
+            </p>
           </div>
 
-          {loadingPayment && (
-            <div className="subscription-loading">
-              <RefreshCw
-                className="subscription-spin"
-                size={18}
-              />
-              Retrieving payment status...
-            </div>
-          )}
+          <div className="subscription-checkout-amount">
+            <span>Amount payable</span>
+            <strong>{formatUSD(LICENSE_PRICE_USD)}</strong>
+          </div>
 
-          {paymentPending ? (
-            <div className="subscription-payment-submitted">
-              <div className="subscription-submitted-icon">
-                <Clock3 size={25} />
-              </div>
-
-              <h3>PAYMENT SUBMITTED</h3>
-
-              <p>
-                Your transfer details have been saved.
-                Your licence is awaiting verification by JOMA'S MEDIA.
-              </p>
-
-              <div className="subscription-reference">
-                <span>HOSPIQ payment reference</span>
-                <strong>{payment.payment_reference}</strong>
-              </div>
-
-              <div className="subscription-reference">
-                <span>Bank transfer reference</span>
-                <strong>{payment.bank_transfer_reference}</strong>
-              </div>
-
-              <button
-                type="button"
-                className="subscription-whatsapp-button"
-                onClick={handleWhatsApp}
-                disabled={!whatsappUrl}
-              >
-                <MessageCircle size={19} />
-                CONFIRM PAYMENT ON WHATSAPP
-              </button>
-
-              <button
-                type="button"
-                className="subscription-submit-button"
-                onClick={handleRefreshStatus}
-                disabled={loadingPayment}
-              >
-                <RefreshCw size={17} />
-                REFRESH PAYMENT STATUS
-              </button>
-
-              <p className="subscription-whatsapp-note">
-                Your licence activates only after JOMA'S MEDIA
-                independently verifies the actual bank credit.
-              </p>
-            </div>
-          ) : paymentRejected ? (
-            isOwner ? (
-              renderPaymentForm(true)
-            ) : (
-              <div className="subscription-message pending">
-                <LockKeyhole size={19} />
-                <span>
-                  Contact your hotel owner to resolve this payment submission.
-                </span>
-              </div>
-            )
-          ) : isOwner && !loadingPayment ? (
-            renderPaymentForm(false)
-          ) : !isOwner ? (
+          {isOwner ? (
+            <button
+              type="button"
+              className="subscription-checkout-button"
+              onClick={startCheckout}
+              disabled={checkoutLoading || loadingPayment}
+            >
+              {checkoutLoading ? (
+                <>
+                  <RefreshCw
+                    className="subscription-spin"
+                    size={18}
+                  />
+                  Preparing Secure Checkout...
+                </>
+              ) : (
+                <>
+                  <LockKeyhole size={18} />
+                  Continue to Secure Checkout
+                  <ExternalLink size={16} />
+                </>
+              )}
+            </button>
+          ) : (
             <div className="subscription-message pending">
-              <LockKeyhole size={19} />
+              <LockKeyhole size={18} />
               <span>
-                Only the hotel owner can submit licence payment details.
-                Please contact your hotel owner.
+                Only the hotel owner can purchase and activate
+                the hotel workspace licence.
               </span>
             </div>
-          ) : null}
-
-          {error && (
-            <div className="subscription-form-error">
-              <AlertTriangle size={17} />
-              {error}
-            </div>
           )}
+
+          <div className="subscription-security-points">
+            <span>
+              <ShieldCheck size={15} />
+              Secure payment processing
+            </span>
+            <span>
+              <CheckCircle2 size={15} />
+              Verified payment confirmation
+            </span>
+          </div>
+        </section>
+      )}
+
+      {error && (
+        <div className="subscription-form-error">
+          <AlertTriangle size={17} />
+          <span>{error}</span>
         </div>
       )}
 
-      {paymentSuccessful && (
+      {notice && (
+        <div className="subscription-inline-notice">
+          <CheckCircle2 size={16} />
+          {notice}
+        </div>
+      )}
+
+      {(paymentPending || paymentSuccessful || active) && (
         <button
           type="button"
-          className="subscription-submit-button"
-          onClick={handleRefreshStatus}
+          className="subscription-refresh-button"
+          onClick={refreshStatus}
           disabled={loadingPayment}
         >
-          <RefreshCw size={17} />
-          REFRESH WORKSPACE LICENCE
+          <RefreshCw
+            size={16}
+            className={loadingPayment ? "subscription-spin" : ""}
+          />
+          {loadingPayment
+            ? "Refreshing..."
+            : "Refresh Licence Status"}
         </button>
       )}
 
       <div className="subscription-payment-notice">
-        <ShieldCheck size={18} />
+        <ShieldCheck size={19} />
+
         <div>
-          <strong>PAYMENT SECURITY</strong>
+          <strong>SECURE PAYMENT & LICENCE ACTIVATION</strong>
           <p>
-            HOSPIQ licences are activated only after JOMA'S MEDIA
-            independently confirms the actual bank credit. A transfer
-            receipt or WhatsApp message alone is not payment verification.
+            Your licence is activated only after the payment
+            provider confirms a successful transaction and
+            HOSPIQ verifies the transaction on its server.
+            Returning from checkout alone does not activate
+            your licence.
           </p>
         </div>
       </div>
@@ -655,8 +463,8 @@ export default function Subscription() {
           <h1>Workspace & Licence</h1>
 
           <p>
-            Manage your hotel's free trial and one-time software
-            licence activation.
+            One workspace. Complete hotel operations.
+            Simple one-time licensing.
           </p>
         </motion.header>
 
@@ -674,6 +482,7 @@ export default function Subscription() {
           <div className="subscription-error">
             <AlertTriangle size={20} />
             <span>{error}</span>
+
             <button onClick={refreshWorkspace}>
               Try again
             </button>
@@ -709,9 +518,9 @@ export default function Subscription() {
           </div>
         )}
 
-        <div className="subscription-footer">
+        <footer className="subscription-footer">
           <p>
-            Your hotel records are preserved even when trial access expires.
+            Your hotel records remain preserved if your trial expires.
           </p>
 
           <p>
@@ -721,7 +530,7 @@ export default function Subscription() {
           <p>
             Powered by <strong>JOMA'S MEDIA</strong>
           </p>
-        </div>
+        </footer>
       </div>
     </main>
   );
