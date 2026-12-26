@@ -77,15 +77,6 @@ const formatCurrency = value => {
   }).format(amount);
 };
 
-const formatDate = value =>
-  value
-    ? new Intl.DateTimeFormat("en-NG", {
-        day: "numeric",
-        month: "short",
-        year: "numeric"
-      }).format(new Date(value))
-    : "—";
-
 const formatDateTime = value =>
   value
     ? new Intl.DateTimeFormat("en-NG", {
@@ -143,12 +134,12 @@ export default function FrontDesk() {
 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [roomDiagnostic, setRoomDiagnostic] = useState(null);
 
   const [search, setSearch] = useState("");
   const [arrivalFilter, setArrivalFilter] = useState("all");
 
   const loadData = useCallback(async () => {
-    // Never request hotel records before workspace resolution.
     if (workspaceLoading) {
       setLoading(true);
       return;
@@ -178,35 +169,91 @@ export default function FrontDesk() {
 
     setLoading(true);
     setError("");
+    setRoomDiagnostic(null);
 
-    try {
-      const [
+    // Fetch each resource independently.
+    // A bookings or guests failure must not hide the room inventory.
+    const results = await Promise.allSettled([
+      getRooms(hotelId),
+      apiRequest(
+        `/api/bookings?hotel_id=${encodeURIComponent(hotelId)}`
+      ),
+      apiRequest(
+        `/api/guests?hotel_id=${encodeURIComponent(hotelId)}`
+      )
+    ]);
+
+    // ROOMS
+    const roomRequest = results[0];
+
+    if (roomRequest.status === "fulfilled") {
+      const roomResult = roomRequest.value;
+      const roomList = getRoomList(roomResult);
+
+      console.log("HOSPIQ ROOM SYNC DIAGNOSTIC", {
+        hotelId,
         roomResult,
-        bookingResult,
-        guestResult
-      ] = await Promise.all([
-        getRooms(hotelId),
+        roomList,
+        roomCount: roomList.length
+      });
 
-        apiRequest(
-          `/api/bookings?hotel_id=${encodeURIComponent(hotelId)}`
-        ),
+      setRooms(roomList);
 
-        apiRequest(
-          `/api/guests?hotel_id=${encodeURIComponent(hotelId)}`
-        )
-      ]);
+      if (roomList.length === 0) {
+        setRoomDiagnostic({
+          hotelId,
+          count: roomResult?.count ?? "Not provided",
+          response: JSON.stringify(roomResult)
+        });
+      }
+    } else {
+      setRooms([]);
 
-      setRooms(getRoomList(roomResult));
-      setBookings(getBookingList(bookingResult));
-      setGuests(getGuestList(guestResult));
-
-    } catch (err) {
-      setError(
-        err.message || "Unable to load front-desk records."
-      );
-    } finally {
-      setLoading(false);
+      setRoomDiagnostic({
+        hotelId,
+        error: roomRequest.reason?.message ||
+          "Room request failed.",
+        status: roomRequest.reason?.status || "Unknown",
+        response: JSON.stringify(roomRequest.reason?.data || null)
+      });
     }
+
+    // BOOKINGS
+    const bookingRequest = results[1];
+
+    if (bookingRequest.status === "fulfilled") {
+      setBookings(getBookingList(bookingRequest.value));
+    } else {
+      setBookings([]);
+      console.error(
+        "HOSPIQ BOOKINGS ERROR:",
+        bookingRequest.reason
+      );
+    }
+
+    // GUESTS
+    const guestRequest = results[2];
+
+    if (guestRequest.status === "fulfilled") {
+      setGuests(getGuestList(guestRequest.value));
+    } else {
+      setGuests([]);
+      console.error(
+        "HOSPIQ GUESTS ERROR:",
+        guestRequest.reason
+      );
+    }
+
+    if (
+      bookingRequest.status === "rejected" ||
+      guestRequest.status === "rejected"
+    ) {
+      setError(
+        "Some front-desk records could not load. Room inventory was requested separately."
+      );
+    }
+
+    setLoading(false);
   }, [
     hotelId,
     workspaceLoading,
@@ -214,15 +261,12 @@ export default function FrontDesk() {
     workspaces.length
   ]);
 
-  // Load records only after the workspace is ready.
   useEffect(() => {
     if (!workspaceLoading) {
       loadData();
     }
   }, [workspaceLoading, loadData]);
 
-  // Refresh the workspace first.
-  // The effect above then fetches records using the refreshed hotel ID.
   const handleRefresh = async () => {
     setError("");
     setNotice("");
@@ -340,9 +384,7 @@ export default function FrontDesk() {
         ).toLowerCase(),
         created: booking.created_at,
         updated: booking.updated_at,
-        checkout: booking.actual_check_out,
-        checkIn: booking.check_in,
-        expectedCheckout: booking.expected_check_out
+        checkout: booking.actual_check_out
       }))
       .sort(
         (a, b) =>
@@ -428,7 +470,6 @@ export default function FrontDesk() {
               workspaceLoading || loading ? "fd-spin" : ""
             }
           />
-
           Refresh
         </button>
       </motion.header>
@@ -458,7 +499,6 @@ export default function FrontDesk() {
           <div className="fd-art-circle">
             <Building2 size={66} strokeWidth={1.1} />
           </div>
-
           <span>HOSPIQ</span>
         </div>
       </div>
@@ -466,9 +506,7 @@ export default function FrontDesk() {
       {error && (
         <div className="fd-alert error">
           <AlertTriangle size={18} />
-
           <span>{error}</span>
-
           <button
             onClick={() => setError("")}
             aria-label="Dismiss"
@@ -481,15 +519,44 @@ export default function FrontDesk() {
       {notice && (
         <div className="fd-alert success">
           <CheckCircle2 size={18} />
-
           <span>{notice}</span>
-
           <button
             onClick={() => setNotice("")}
             aria-label="Dismiss"
           >
             <X size={16} />
           </button>
+        </div>
+      )}
+
+      {roomDiagnostic && (
+        <div className="fd-alert error">
+          <AlertTriangle size={18} />
+
+          <div>
+            <strong>Room synchronization diagnostic</strong>
+
+            <p>Hotel ID: {roomDiagnostic.hotelId}</p>
+
+            {roomDiagnostic.count !== undefined && (
+              <p>API room count: {String(roomDiagnostic.count)}</p>
+            )}
+
+            {roomDiagnostic.error && (
+              <p>API error: {roomDiagnostic.error}</p>
+            )}
+
+            {roomDiagnostic.status && (
+              <p>HTTP status: {String(roomDiagnostic.status)}</p>
+            )}
+
+            <p>
+              Response:{" "}
+              {String(
+                roomDiagnostic.response || "No response available."
+              ).slice(0, 1500)}
+            </p>
+          </div>
         </div>
       )}
 
@@ -557,12 +624,9 @@ export default function FrontDesk() {
             <span className="fd-section-label">
               ARRIVAL MANAGEMENT
             </span>
-
             <h2>Guest Check-in</h2>
-
             <p>
-              Confirm arrivals and check guests into their
-              assigned rooms.
+              Confirm arrivals and check guests into their assigned rooms.
             </p>
           </div>
 
@@ -574,7 +638,6 @@ export default function FrontDesk() {
         <div className="fd-toolbar">
           <div className="fd-search">
             <Search size={17} />
-
             <input
               value={search}
               onChange={event => setSearch(event.target.value)}
@@ -585,9 +648,7 @@ export default function FrontDesk() {
           <select
             className="fd-filter"
             value={arrivalFilter}
-            onChange={event =>
-              setArrivalFilter(event.target.value)
-            }
+            onChange={event => setArrivalFilter(event.target.value)}
           >
             <option value="all">Today's arrivals</option>
             <option value="upcoming">Upcoming arrivals</option>
@@ -605,9 +666,7 @@ export default function FrontDesk() {
             <div className="fd-empty-icon">
               <CalendarCheck size={28} />
             </div>
-
             <h3>No guests awaiting check-in</h3>
-
             <p>
               Bookings matching this arrival filter will appear here.
             </p>
@@ -652,12 +711,9 @@ export default function FrontDesk() {
                 <button
                   className="fd-action-button primary"
                   disabled={busyBooking === booking.id}
-                  onClick={() =>
-                    transitionBooking(booking, "check-in")
-                  }
+                  onClick={() => transitionBooking(booking, "check-in")}
                 >
                   <LogIn size={15} />
-
                   {busyBooking === booking.id
                     ? "Processing..."
                     : "Check in"}
@@ -674,9 +730,7 @@ export default function FrontDesk() {
             <span className="fd-section-label">
               DEPARTURE MANAGEMENT
             </span>
-
             <h2>Guest Check-out</h2>
-
             <p>
               Review in-house guests and process their departures.
             </p>
@@ -697,12 +751,9 @@ export default function FrontDesk() {
             <div className="fd-empty-icon">
               <LogOut size={28} />
             </div>
-
             <h3>No guests currently checked in</h3>
-
             <p>
-              Guests who have checked in will appear here until
-              checkout is completed.
+              Guests who have checked in will appear here until checkout is completed.
             </p>
           </div>
         ) : (
@@ -735,7 +786,6 @@ export default function FrontDesk() {
                       Number(booking.outstanding_balance || 0)
                     )}
                   </strong>
-
                   <span className="fd-balance-label">
                     Outstanding balance
                   </span>
@@ -744,12 +794,9 @@ export default function FrontDesk() {
                 <button
                   className="fd-action-button secondary"
                   disabled={busyBooking === booking.id}
-                  onClick={() =>
-                    transitionBooking(booking, "check-out")
-                  }
+                  onClick={() => transitionBooking(booking, "check-out")}
                 >
                   <LogOut size={15} />
-
                   {busyBooking === booking.id
                     ? "Processing..."
                     : "Check out"}
@@ -767,16 +814,10 @@ export default function FrontDesk() {
               <span className="fd-section-label">
                 GUEST COMMUNICATION
               </span>
-
               <h2>Special Requests</h2>
-
               <p>Notes attached to guest bookings.</p>
             </div>
-
-            <MessageSquareText
-              size={21}
-              className="fd-heading-icon"
-            />
+            <MessageSquareText size={21} className="fd-heading-icon" />
           </div>
 
           {specialRequests.length === 0 ? (
@@ -789,13 +830,11 @@ export default function FrontDesk() {
                 <article key={item.id} className="fd-request">
                   <div>
                     <strong>{getGuestName(item)}</strong>
-
                     <span>
                       Room {getRoomName(item.room)} ·{" "}
                       {item.booking_reference || "Booking"}
                     </span>
                   </div>
-
                   <p>{item.special_requests}</p>
                 </article>
               ))}
@@ -809,18 +848,12 @@ export default function FrontDesk() {
               <span className="fd-section-label">
                 GUEST DIRECTORY
               </span>
-
               <h2>Recent Guest Profiles</h2>
-
               <p>
                 {guests.length} registered guest profiles.
               </p>
             </div>
-
-            <Users
-              size={21}
-              className="fd-heading-icon"
-            />
+            <Users size={21} className="fd-heading-icon" />
           </div>
 
           {guests.length === 0 ? (
@@ -830,21 +863,15 @@ export default function FrontDesk() {
           ) : (
             <div className="fd-guest-list">
               {guests.slice(0, 6).map(guest => (
-                <article
-                  key={guest.id}
-                  className="fd-guest-row"
-                >
+                <article key={guest.id} className="fd-guest-row">
                   <div className="fd-record-avatar">
                     <UserRound size={17} />
                   </div>
 
                   <div>
                     <strong>{guest.full_name}</strong>
-
                     <span>
-                      {guest.phone ||
-                        guest.email ||
-                        "No contact details"}
+                      {guest.phone || guest.email || "No contact details"}
                     </span>
                   </div>
 
@@ -876,18 +903,12 @@ export default function FrontDesk() {
             <span className="fd-section-label">
               WORKSPACE RECORDS
             </span>
-
             <h2>Recent Guest Activity</h2>
-
             <p>
               Latest booking records and their current statuses.
             </p>
           </div>
-
-          <Activity
-            size={21}
-            className="fd-heading-icon"
-          />
+          <Activity size={21} className="fd-heading-icon" />
         </div>
 
         {activity.length === 0 ? (
@@ -895,32 +916,24 @@ export default function FrontDesk() {
             <div className="fd-empty-icon">
               <ClipboardList size={28} />
             </div>
-
             <h3>No guest activity yet</h3>
-
             <p>
-              Booking activity will appear here once reservations
-              are created.
+              Booking activity will appear here once reservations are created.
             </p>
           </div>
         ) : (
           <div className="fd-activity-list">
             {activity.map(item => (
-              <article
-                className="fd-activity-row"
-                key={item.id}
-              >
+              <article className="fd-activity-row" key={item.id}>
                 <div className={`fd-activity-icon ${item.status}`}>
                   <Activity size={17} />
                 </div>
 
                 <div className="fd-activity-copy">
                   <strong>{item.guest}</strong>
-
                   <span>
                     Room {item.room} · {item.reference || "Booking"}
                   </span>
-
                   <small>
                     {item.status === "checked_out"
                       ? `Checked out · ${formatDateTime(
@@ -946,8 +959,8 @@ export default function FrontDesk() {
 
         <p className="fd-activity-note">
           Activity is summarised from live booking records.
-          A separate timestamped audit trail for every staff
-          action is not enabled yet.
+          A separate timestamped audit trail for every staff action
+          is not enabled yet.
         </p>
       </section>
 
@@ -957,9 +970,7 @@ export default function FrontDesk() {
             <span className="fd-section-label">
               LIVE ROOM OVERVIEW
             </span>
-
             <h2>Room Availability</h2>
-
             <p>
               Read-only room status for front-desk staff.
             </p>
@@ -982,20 +993,13 @@ export default function FrontDesk() {
         ) : (
           <div className="fd-room-grid">
             {rooms.map(room => (
-              <article
-                className="fd-room-card"
-                key={room.id}
-              >
+              <article className="fd-room-card" key={room.id}>
                 <div className="fd-room-card-top">
                   <div className="fd-room-icon">
                     <BedDouble size={20} />
                   </div>
 
-                  <span
-                    className={`fd-status ${
-                      room.status || "unknown"
-                    }`}
-                  >
+                  <span className={`fd-status ${room.status || "unknown"}`}>
                     {ROOM_STATUS[room.status] || "Unknown"}
                   </span>
                 </div>
@@ -1012,7 +1016,6 @@ export default function FrontDesk() {
                 <div className="fd-room-bottom">
                   <div>
                     <small>Room rate</small>
-
                     <strong>
                       {formatCurrency(
                         room.effective_price ??
@@ -1021,7 +1024,6 @@ export default function FrontDesk() {
                       )}
                     </strong>
                   </div>
-
                   <ArrowUpRight size={17} />
                 </div>
               </article>
@@ -1034,6 +1036,7 @@ export default function FrontDesk() {
         <span>HOSPIQ HOTEL MANAGEMENT</span>
         <span>Powered by JOMA’S MEDIA</span>
       </footer>
+
     </div>
   );
 }
