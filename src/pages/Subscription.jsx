@@ -106,7 +106,26 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
   }, [hotelId, isOwner]);
 
   useEffect(() => {
+    // A customer may return from Flutterwave using its cancel/return link,
+    // the browser back button, or by switching back to this tab. Always ask
+    // the server to reconcile the latest transaction before showing Pending.
     loadPaymentStatus();
+
+    const handleReturn = () => {
+      if (document.visibilityState === "visible") {
+        loadPaymentStatus();
+      }
+    };
+
+    window.addEventListener("pageshow", handleReturn);
+    document.addEventListener("visibilitychange", handleReturn);
+    window.addEventListener("focus", handleReturn);
+
+    return () => {
+      window.removeEventListener("pageshow", handleReturn);
+      document.removeEventListener("visibilitychange", handleReturn);
+      window.removeEventListener("focus", handleReturn);
+    };
   }, [loadPaymentStatus]);
 
   const startCheckout = async () => {
@@ -162,6 +181,9 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
   } else if (paymentPending) {
     statusLabel = "Payment processing";
     statusClass = "pending";
+  } else if (paymentFailed) {
+    statusLabel = "Payment failed";
+    statusClass = "expired";
   } else if (expired) {
     statusLabel = "Trial expired";
     statusClass = "expired";
@@ -265,8 +287,9 @@ function LicenseCard({ workspace, index, refreshWorkspace }) {
         <div className="subscription-message pending">
           <Clock3 size={19} />
           <span>
-            Your payment is being processed. Please allow
-            verification to complete before trying again.
+            Flutterwave has not yet returned a final result for this checkout.
+            HOSPIQ is checking the transaction securely. You can refresh
+            this status; your licence will only activate after confirmation.
           </span>
         </div>
       )}
