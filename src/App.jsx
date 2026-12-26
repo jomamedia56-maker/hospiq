@@ -136,6 +136,19 @@ const marqueeMessages = [
 /* HOMEPAGE */
 
 function Home() {
+  const [cms, setCms] = useState({});
+  useEffect(() => {
+    let active = true;
+    fetch("/api/public/content/home", { headers: { Accept: "application/json" } })
+      .then(response => response.ok ? response.json() : null)
+      .then(payload => { if (active && payload?.content) setCms(payload.content); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+  const features = Array.isArray(cms.features) && cms.features.length ? cms.features : homepageFeatures;
+  const benefits = Array.isArray(cms.benefits) && cms.benefits.length ? cms.benefits : homepageBenefits;
+  const faqs = Array.isArray(cms.faqs) && cms.faqs.length ? cms.faqs : homepageFAQs;
+  const text = (key, fallback) => typeof cms[key] === "string" && cms[key].trim() ? cms[key] : fallback;
   return (
     <main className="hospiq-site">
 
@@ -184,19 +197,15 @@ function Home() {
 
             <span className="site-eyebrow">
               <span className="site-eyebrow-dot" />
-              THE SMARTER WAY TO MANAGE HOSPITALITY
+              {text("hero_eyebrow", "THE SMARTER WAY TO MANAGE HOSPITALITY")}
             </span>
 
             <h1>
-              Hospitality management,
-              <span> brought together.</span>
+              {text("hero_title", "Hospitality management, brought together.")}
             </h1>
 
             <p>
-              From room management to reservations, guest
-              information and daily hotel operations, HOSPIQ
-              helps bring essential hotel activities into one
-              organised digital workspace.
+              {text("hero_description", "From room management to reservations, guest information and daily hotel operations, HOSPIQ helps bring essential hotel activities into one organised digital workspace.")}
             </p>
 
             <div className="site-hero-actions">
@@ -221,7 +230,7 @@ function Home() {
 
             <div className="site-hero-note">
               <span>✦</span>
-              7-day free trial for every registered hotel workspace.
+              {text("hero_note", "7-day free trial for every registered hotel workspace.")}
             </div>
 
             <InstallApp />
@@ -327,22 +336,15 @@ function Home() {
 
         <div className="site-section-heading">
           <span className="site-section-label">
-            INTRODUCING HOSPIQ
+            {text("about_eyebrow", "INTRODUCING HOSPIQ")}
           </span>
 
           <h2>
-            Hotel management should feel
-            <span> more organised.</span>
+            {text("about_title", "Hotel management should feel more organised.")}
           </h2>
 
           <p>
-            Hospitality businesses handle many moving parts
-            every day. Room availability, reservations, guest
-            records, payments and staff coordination all
-            require attention.
-
-            HOSPIQ is built to help bring these essential
-            activities into one place.
+            {text("about_description", "Hospitality businesses handle many moving parts every day. HOSPIQ brings essential hotel activities into one place.")}
           </p>
         </div>
 
@@ -401,7 +403,7 @@ function Home() {
 
         <div className="site-feature-grid">
 
-          {homepageFeatures.map((feature, index) => (
+          {features.map((feature, index) => (
             <motion.article
               className="site-feature-card"
               key={feature.title}
@@ -442,15 +444,11 @@ function Home() {
           </span>
 
           <h2>
-            Technology supports the operation.
-            <span> People create the experience.</span>
+            {text("hospitality_title", "Technology supports the operation. People create the experience.")}
           </h2>
 
           <p>
-            Hospitality goes beyond providing a room or
-            a place to stay. It is about comfort, service,
-            attention, cleanliness, communication and the
-            memories guests take home.
+            {text("hospitality_description", "Hospitality goes beyond providing a room or a place to stay. It is about comfort, service, attention, cleanliness, communication and the memories guests take home.")}
           </p>
 
           <p>
@@ -514,18 +512,16 @@ function Home() {
           <span className="site-section-label">WHY HOSPIQ</span>
 
           <h2>
-            A more organised way to run your hotel.
+            {text("benefits_title", "A more organised way to run your hotel.")}
           </h2>
 
           <p>
-            Built to help hospitality businesses move
-            towards clearer, more connected day-to-day
-            operations.
+            {text("benefits_description", "Built to help hospitality businesses move towards clearer, more connected day-to-day operations.")}
           </p>
         </div>
 
         <div className="site-benefit-list">
-          {homepageBenefits.map((benefit) => (
+          {benefits.map((benefit) => (
             <div key={benefit}>
               <span>✓</span>
               <p>{benefit}</p>
@@ -543,13 +539,11 @@ function Home() {
           </span>
 
           <h2>
-            Hospitality is an
-            <span> experience.</span>
+            {text("quotes_title", "Hospitality is an experience.")}
           </h2>
 
           <p>
-            Thoughts that remind us what great hospitality
-            is all about.
+            {text("quotes_description", "Thoughts that remind us what great hospitality is all about.")}
           </p>
         </div>
 
@@ -585,12 +579,10 @@ function Home() {
               SIMPLE HOTEL WORKSPACE PRICING
             </span>
 
-            <h2>Start with 7 days on us.</h2>
+            <h2>{text("pricing_title", "Start with 7 days on us.")}</h2>
 
             <p>
-              Explore your HOSPIQ hotel workspace with a
-              7-day free trial. After the trial, activate
-              your hotel workspace with a one-time payment.
+              {text("pricing_description", "Explore your HOSPIQ hotel workspace with a 7-day free trial. After the trial, activate your hotel workspace with a one-time payment.")}
             </p>
           </div>
 
@@ -638,7 +630,7 @@ function Home() {
         </div>
 
         <div className="site-faq-list">
-          {homepageFAQs.map((faq) => (
+          {faqs.map((faq) => (
             <details
               className="site-faq-item"
               key={faq.question}
@@ -662,12 +654,11 @@ function Home() {
         </span>
 
         <h2>
-          Bring your hotel operations together with HOSPIQ.
+          {text("final_title", "Bring your hotel operations together with HOSPIQ.")}
         </h2>
 
         <p>
-          Take a step towards a more organised hospitality
-          operation. Create your hotel workspace today.
+          {text("final_description", "Take a step towards a more organised hospitality operation. Create your hotel workspace today.")}
         </p>
 
         <div className="site-hero-actions">
@@ -699,12 +690,11 @@ function Home() {
             </a>
 
             <p>
-              Every Stay. Every Detail. Under Control.
+              {text("footer_tagline", "Every Stay. Every Detail. Under Control.")}
             </p>
 
             <small>
-              A smarter approach to hotel operations
-              and hospitality management.
+              {text("footer_description", "A smarter approach to hotel operations and hospitality management.")}
             </small>
           </div>
 
