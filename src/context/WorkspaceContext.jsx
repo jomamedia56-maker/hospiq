@@ -21,11 +21,12 @@ export function WorkspaceProvider({ children }) {
   const [error, setError] = useState("");
 
   const requestVersion = useRef(0);
+  const currentUserId = useRef(null);
 
   const refreshWorkspace = useCallback(async () => {
     const requestId = ++requestVersion.current;
 
-    if (!user) {
+    if (!user?.id) {
       setWorkspaceResponse(null);
       setError("");
       setLoading(false);
@@ -42,19 +43,33 @@ export function WorkspaceProvider({ children }) {
         return null;
       }
 
-      setWorkspaceResponse(result);
+      if (!result || result.success !== true) {
+        throw new Error(
+          result?.error || "Unable to load your hotel workspace."
+        );
+      }
 
-      return result;
+      const workspaces = Array.isArray(result.workspaces)
+        ? result.workspaces
+        : [];
+
+      const normalizedResult = {
+        ...result,
+        workspaces,
+        workspace_count: workspaces.length
+      };
+
+      setWorkspaceResponse(normalizedResult);
+      setError("");
+
+      return normalizedResult;
     } catch (err) {
       if (requestId !== requestVersion.current) {
         return null;
       }
 
-      setWorkspaceResponse(null);
-
       setError(
-        err.message ||
-        "Unable to load your hotel workspace."
+        err.message || "Unable to load your hotel workspace."
       );
 
       throw err;
@@ -68,14 +83,24 @@ export function WorkspaceProvider({ children }) {
   useEffect(() => {
     if (authLoading) return;
 
-    if (!user) {
+    if (!user?.id) {
       requestVersion.current += 1;
+      currentUserId.current = null;
 
       setWorkspaceResponse(null);
       setError("");
       setLoading(false);
 
       return;
+    }
+
+    if (currentUserId.current !== user.id) {
+      currentUserId.current = user.id;
+
+      requestVersion.current += 1;
+
+      setWorkspaceResponse(null);
+      setError("");
     }
 
     refreshWorkspace().catch(() => {});
