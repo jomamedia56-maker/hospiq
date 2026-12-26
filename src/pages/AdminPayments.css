@@ -950,3 +950,7 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.admin-payment-heading-actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:flex-end; }
+.admin-clear-abandoned-button { border-color:#f0c7c2; color:#a33d32; background:#fff8f7; }
+@media (max-width:640px) { .admin-payment-heading-actions { width:100%; justify-content:stretch; } .admin-payment-heading-actions button { flex:1 1 100%; justify-content:center; } }

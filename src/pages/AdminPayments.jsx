@@ -216,6 +216,22 @@ export default function AdminPayments() {
     }
   };
 
+  const handleClearAbandoned = async () => {
+    const flutterwavePending = payments.filter(p => p.gateway === "flutterwave" && p.status === "pending");
+    if (!flutterwavePending.length) { setSuccess("There are no pending Flutterwave checkouts to clear."); return; }
+    const confirmed = window.confirm(`Check and clear ${flutterwavePending.length} pending Flutterwave checkout(s) that customers have confirmed were not paid? Successful transactions will be protected.`);
+    if (!confirmed) return;
+    setProcessingId("clear-abandoned"); setError(""); setSuccess("");
+    try {
+      const result = await apiRequest("/api/admin/license-payments/clear-abandoned", { method: "POST", body: { payment_ids: flutterwavePending.map(p => p.id), confirm_no_payment: true } });
+      const changed = (result.results || []).filter(x => x.changed && x.status === "failed").length;
+      const protectedCount = (result.results || []).filter(x => x.status === "successful").length;
+      setSuccess(`${changed} abandoned checkout(s) cleared. ${protectedCount} successful payment(s) protected.`);
+      await loadPayments(true);
+    } catch (err) { setError(err.message || "Unable to clear abandoned checkouts."); }
+    finally { setProcessingId(null); }
+  };
+
   const handleLogout = async () => {
     if (processingId) return;
 
@@ -324,6 +340,16 @@ export default function AdminPayments() {
             </p>
           </div>
 
+          <div className="admin-payment-heading-actions">
+          <button
+            type="button"
+            className="admin-refresh-button admin-clear-abandoned-button"
+            onClick={handleClearAbandoned}
+            disabled={refreshing || loading || Boolean(processingId) || !payments.some(p => p.gateway === "flutterwave" && p.status === "pending")}
+          >
+            <XCircle size={17} />
+            Clear unpaid Flutterwave checkouts
+          </button>
           <button
             type="button"
             className="admin-refresh-button"
@@ -340,6 +366,7 @@ export default function AdminPayments() {
             />
             Refresh
           </button>
+          </div>
         </div>
 
         {error && (
