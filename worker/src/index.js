@@ -2473,7 +2473,7 @@ async function clearAbandonedFlutterwavePayments(request, env, cors) {
 
     const updated = await supabaseAdminRequest(env, `hotel_license_payments?id=eq.${id}&status=eq.pending&gateway=eq.flutterwave`, {
       method: "PATCH", prefer: "return=representation",
-      body: { status: "failed", verification_notes: "Marked failed by authorised Super Admin after customer confirmed no payment was made; abandoned checkout cleared for retry." }
+      body: { status: "failed", verified_by: auth.user.id, verified_at: new Date().toISOString(), verification_notes: "Marked failed by authorised Super Admin after gateway check and customer confirmation that no payment was made; abandoned checkout cleared for retry." }
     });
     const changed = Boolean(updated?.length);
     if (changed) await writePlatformAudit(env, auth.user.id, "flutterwave_abandoned_checkout_cleared", "hotel_license_payment", id, "Confirmed unpaid abandoned Flutterwave checkout marked failed.", payment, updated[0]);
@@ -2530,6 +2530,71 @@ async function adminSettings(request, env, cors) {
   await writePlatformAudit(env, auth.user.id, "platform_setting_updated", "platform_setting", body.setting_key, `Updated platform setting: ${body.setting_key}`, before, body.setting_value);
   return json({ success: true, setting: saved[0] }, 200, cors);
 }
+async function adminContent(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors); if (auth.error) return auth.error;
+  if (request.method === "GET") {
+    const rows = await supabaseAdminRequest(env, "platform_content?page_slug=eq.home&select=page_slug,content,is_published,updated_at&limit=1");
+    const row = rows?.[0];
+    return json({ success: true, content: row?.content || {}, is_published: row?.is_published === true }, 200, cors);
+  }
+  if (request.method === "PUT") {
+    const body = await readJsonBody(request);
+    if (!body || body.page_slug !== "home" || !body.content || typeof body.content !== "object" || Array.isArray(body.content)) return json({ error: "A valid homepage content object is required." }, 400, cors);
+    const existing = await supabaseAdminRequest(env, "platform_content?page_slug=eq.home&select=id,content,is_published&limit=1");
+    const payload = { page_slug: "home", content: body.content, is_published: body.is_published === true, updated_by: auth.user.id, updated_at: new Date().toISOString() };
+    const saved = existing?.length
+      ? await supabaseAdminRequest(env, `platform_content?id=eq.${existing[0].id}`, { method: "PATCH", prefer: "return=representation", body: payload })
+      : await supabaseAdminRequest(env, "platform_content", { method: "POST", prefer: "return=representation", body: payload });
+    await writePlatformAudit(env, auth.user.id, "homepage_content_updated", "platform_content", "home", "Updated HOSPIQ homepage content.", existing?.[0] || null, payload);
+    return json({ success: true, content: saved?.[0] || payload, is_published: payload.is_published }, 200, cors);
+  }
+  return json({ error: "Method not allowed." }, 405, cors);
+}
+async function adminEmailTemplates(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors); if (auth.error) return auth.error;
+  if (request.method === "GET") {
+    const templates = await supabaseAdminRequest(env, "platform_email_templates?select=*&order=template_key.asc&limit=200");
+    return json({ success: true, templates: templates || [] }, 200, cors);
+  }
+  if (request.method === "PUT") {
+    const body = await readJsonBody(request);
+    const key = cleanText(body?.template_key || body?.key, 100);
+    if (!key) return json({ error: "A template_key is required." }, 400, cors);
+    const existing = await supabaseAdminRequest(env, `platform_email_templates?template_key=eq.${encodeURIComponent(key)}&select=id&limit=1`);
+    const payload = { ...body, template_key: key, updated_by: auth.user.id, updated_at: new Date().toISOString() };
+    delete payload.id;
+    const saved = existing?.length
+      ? await supabaseAdminRequest(env, `platform_email_templates?id=eq.${existing[0].id}`, { method: "PATCH", prefer: "return=representation", body: payload })
+      : await supabaseAdminRequest(env, "platform_email_templates", { method: "POST", prefer: "return=representation", body: payload });
+    await writePlatformAudit(env, auth.user.id, "email_template_updated", "platform_email_template", key, `Updated email template ${key}.`);
+    return json({ success: true, template: saved?.[0] || payload }, 200, cors);
+  }
+  return json({ error: "Method not allowed." }, 405, cors);
+}
+async function adminAnnouncements(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors); if (auth.error) return auth.error;
+  if (request.method === "GET") {
+    const announcements = await supabaseAdminRequest(env, "platform_announcements?select=*&order=created_at.desc&limit=200");
+    return json({ success: true, announcements: announcements || [] }, 200, cors);
+  }
+  if (request.method === "POST") {
+    const body = await readJsonBody(request);
+    const title = cleanText(body?.title, 180); const message = cleanText(body?.message, 5000);
+    const audience = body?.audience || "all"; const status = body?.status || "draft";
+    if (!title || !message || !["all", "owners", "staff"].includes(audience) || !["draft", "published"].includes(status)) return json({ error: "Provide a title, message, valid audience and status." }, 400, cors);
+    const payload = { title, message, audience, status, created_by: auth.user.id, created_at: new Date().toISOString() };
+    const saved = await supabaseAdminRequest(env, "platform_announcements", { method: "POST", prefer: "return=representation", body: payload });
+    await writePlatformAudit(env, auth.user.id, "announcement_created", "platform_announcement", saved?.[0]?.id || null, `Created announcement: ${title}.`);
+    return json({ success: true, announcement: saved?.[0] || payload }, 201, cors);
+  }
+  return json({ error: "Method not allowed." }, 405, cors);
+}
+async function adminAudit(request, env, cors) {
+  const auth = await requireSuperAdmin(request, env, cors); if (auth.error) return auth.error;
+  const logs = await supabaseAdminRequest(env, "platform_admin_audit_logs?select=*&order=created_at.desc&limit=300");
+  return json({ success: true, logs: logs || [] }, 200, cors);
+}
+
 async function adminHotelControl(request, env, cors) {
   const auth = await requireSuperAdmin(request, env, cors); if (auth.error) return auth.error;
   const body = await readJsonBody(request); const id = cleanText(body?.hotel_id, 50); const status = body?.account_status; const reason = cleanText(body?.reason, 500);
@@ -2721,11 +2786,14 @@ async function rejectLicensePayment(request, env, cors) {
   }
 
   const paymentRows = await supabaseAdminRequest(
-    env, `hotel_license_payments?id=eq.${paymentId}&status=eq.pending&select=id,hotel_id,payment_reference,transfer_reference,amount_ngn`
+    env, `hotel_license_payments?id=eq.${paymentId}&status=eq.pending&select=id,hotel_id,payment_reference,transfer_reference,amount_ngn,currency,gateway`
   );
   const rejectedPayment = paymentRows?.[0];
   if (!rejectedPayment) {
     return json({ error: "Pending payment not found or already processed." }, 409, cors);
+  }
+  if (rejectedPayment.gateway !== "manual_bank_transfer" || rejectedPayment.currency !== "NGN") {
+    return json({ error: "Flutterwave checkouts cannot be rejected through the manual-transfer review action. Use the secure abandoned-checkout cleanup after gateway verification." }, 409, cors);
   }
 
   const updated = await supabaseAdminRequest(
@@ -5286,6 +5354,12 @@ export default {
         return await getLicensePaymentStatus(request, env, cors);
       }
 
+      // SUPER ADMIN CMS, EMAIL, ANNOUNCEMENTS AND AUDIT APIs
+      if (pathname === "/api/admin/content") return await adminContent(request, env, cors);
+      if (pathname === "/api/admin/email-templates") return await adminEmailTemplates(request, env, cors);
+      if (pathname === "/api/admin/announcements") return await adminAnnouncements(request, env, cors);
+      if (pathname === "/api/admin/audit" && method === "GET") return await adminAudit(request, env, cors);
+
       // SUPER ADMIN PLATFORM CONTROL CENTRE
       if (pathname.startsWith("/api/admin/") && ["/api/admin/overview", "/api/admin/hotels", "/api/admin/settings", "/api/admin/hotels/control"].includes(pathname)) {
         const missing = missingEnvironment(env, ["SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"]);
@@ -5398,9 +5472,12 @@ export default {
         }
 
         if (error.code === "P0001") {
-          return json({
-            error: "This operation is blocked because the room has an active booking."
-          }, 409, cors);
+          const safeMessage = /active booking/i.test(error.message || "")
+            ? "This room cannot be changed because it has an active booking."
+            : /authorized platform payment service/i.test(error.message || "")
+              ? "The payment update was blocked by the database payment-security policy. Apply the latest HOSPIQ payment migration and retry."
+              : "The database rejected this operation because a business rule was not met.";
+          return json({ error: safeMessage }, 409, cors);
         }
       }
 
