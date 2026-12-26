@@ -52,7 +52,12 @@ const PAGE_COMPONENTS = {
 
 const ROLE_NAVIGATION = {
   owner: [
-    { title: "OVERVIEW", items: [{ label: "Overview", icon: LayoutDashboard }] },
+    {
+      title: "OVERVIEW",
+      items: [
+        { label: "Overview", icon: LayoutDashboard }
+      ]
+    },
     {
       title: "HOTEL OPERATIONS",
       items: [
@@ -86,7 +91,12 @@ const ROLE_NAVIGATION = {
   ],
 
   manager: [
-    { title: "OVERVIEW", items: [{ label: "Overview", icon: LayoutDashboard }] },
+    {
+      title: "OVERVIEW",
+      items: [
+        { label: "Overview", icon: LayoutDashboard }
+      ]
+    },
     {
       title: "HOTEL OPERATIONS",
       items: [
@@ -124,8 +134,7 @@ const ROLE_NAVIGATION = {
       items: [
         { label: "Front Desk", icon: ConciergeBell },
         { label: "Bookings", icon: CalendarDays },
-        { label: "Guests", icon: Users },
-        { label: "Rooms", icon: BedDouble }
+        { label: "Guests", icon: Users }
       ]
     },
     {
@@ -154,7 +163,9 @@ const ROLE_LABELS = {
 
 export default function Dashboard() {
   const navigate = useNavigate();
+
   const { user, signOut } = useAuth();
+
   const {
     workspaceResponse,
     loading,
@@ -163,9 +174,19 @@ export default function Dashboard() {
   } = useWorkspace();
 
   const workspaces = workspaceResponse?.workspaces || [];
-  const workspace = workspaces.length === 1 ? workspaces[0] : null;
-  const hotel = workspace?.hotel || workspaceResponse?.hotel || {};
-  const hotelId = hotel.id || workspace?.hotel_id || "";
+
+  const workspace =
+    workspaces.length === 1 ? workspaces[0] : null;
+
+  const hotel =
+    workspace?.hotel ||
+    workspaceResponse?.hotel ||
+    {};
+
+  const hotelId =
+    hotel.id ||
+    workspace?.hotel_id ||
+    "";
 
   const role = String(
     workspace?.membership?.role ||
@@ -174,23 +195,30 @@ export default function Dashboard() {
     ""
   ).toLowerCase();
 
-  const roleKey = ["owner", "manager", "receptionist"].includes(role)
+  const roleKey = [
+    "owner",
+    "manager",
+    "receptionist"
+  ].includes(role)
     ? role
     : "receptionist";
 
   const navigation = ROLE_NAVIGATION[roleKey];
 
   const allowedPages = useMemo(
-    () => new Set(
-      navigation.flatMap(group =>
-        group.items.map(item => item.label)
-      )
-    ),
+    () =>
+      new Set(
+        navigation.flatMap(group =>
+          group.items.map(item => item.label)
+        )
+      ),
     [navigation]
   );
 
   const [activePage, setActivePage] = useState(
-    roleKey === "receptionist" ? "Front Desk" : "Overview"
+    roleKey === "receptionist"
+      ? "Front Desk"
+      : "Overview"
   );
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -198,7 +226,9 @@ export default function Dashboard() {
 
   useEffect(() => {
     const defaultPage =
-      roleKey === "receptionist" ? "Front Desk" : "Overview";
+      roleKey === "receptionist"
+        ? "Front Desk"
+        : "Overview";
 
     if (!allowedPages.has(activePage)) {
       setActivePage(defaultPage);
@@ -211,7 +241,9 @@ export default function Dashboard() {
     "Team Member";
 
   const hotelName =
-    hotel.hotel_name || hotel.name || "Hotel Workspace";
+    hotel.hotel_name ||
+    hotel.name ||
+    "Hotel Workspace";
 
   const Page = PAGE_COMPONENTS[activePage];
 
@@ -253,13 +285,19 @@ export default function Dashboard() {
         )}
       </AnimatePresence>
 
-      <aside className={`dashboard-sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+      <aside
+        className={`dashboard-sidebar ${
+          sidebarOpen ? "sidebar-open" : ""
+        }`}
+      >
 
         <div className="dashboard-brand">
           <div className="dashboard-brand-icon">H</div>
 
           <div>
-            <h2>HOSPIQ<span>.</span></h2>
+            <h2>
+              HOSPIQ<span>.</span>
+            </h2>
             <p>HOTEL OPERATIONS</p>
           </div>
 
@@ -282,8 +320,10 @@ export default function Dashboard() {
 
         <nav className="dashboard-navigation">
           {navigation.map(group => (
-            <div className="dashboard-nav-group" key={group.title}>
-
+            <div
+              className="dashboard-nav-group"
+              key={group.title}
+            >
               <p className="dashboard-nav-group-title">
                 {group.title}
               </p>
@@ -295,10 +335,13 @@ export default function Dashboard() {
                 return (
                   <button
                     key={item.label}
-                    className={`dashboard-nav-item ${active ? "active" : ""}`}
+                    className={`dashboard-nav-item ${
+                      active ? "active" : ""
+                    }`}
                     onClick={() => openPage(item.label)}
                   >
                     <Icon size={18} />
+
                     <span>{item.label}</span>
 
                     {active && (
@@ -315,7 +358,6 @@ export default function Dashboard() {
                   </button>
                 );
               })}
-
             </div>
           ))}
         </nav>
@@ -370,9 +412,11 @@ export default function Dashboard() {
 
             <div>
               <p className="dashboard-breadcrumb">
-                HOSPIQ / {roleKey === "receptionist"
+                HOSPIQ /{" "}
+                {roleKey === "receptionist"
                   ? "FRONT OFFICE"
-                  : "WORKSPACE"} / {activePage.toUpperCase()}
+                  : "WORKSPACE"}{" "}
+                / {activePage.toUpperCase()}
               </p>
 
               <h1>{activePage}</h1>
@@ -399,7 +443,9 @@ export default function Dashboard() {
 
               <button
                 className="dashboard-account"
-                onClick={() => setAccountOpen(value => !value)}
+                onClick={() =>
+                  setAccountOpen(value => !value)
+                }
               >
                 <div className="dashboard-avatar">
                   {fullName.charAt(0).toUpperCase()}
@@ -417,9 +463,20 @@ export default function Dashboard() {
                 {accountOpen && (
                   <motion.div
                     className="dashboard-account-menu"
-                    initial={{ opacity: 0, y: 10, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 8 }}
+                    initial={{
+                      opacity: 0,
+                      y: 10,
+                      scale: 0.98
+                    }}
+                    animate={{
+                      opacity: 1,
+                      y: 0,
+                      scale: 1
+                    }}
+                    exit={{
+                      opacity: 0,
+                      y: 8
+                    }}
                   >
                     <p>{user?.email}</p>
 
@@ -431,7 +488,9 @@ export default function Dashboard() {
                     )}
 
                     {allowedPages.has("Settings") && (
-                      <button onClick={() => openPage("Settings")}>
+                      <button
+                        onClick={() => openPage("Settings")}
+                      >
                         <SettingsIcon size={16} />
                         Workspace Settings
                       </button>
@@ -455,7 +514,9 @@ export default function Dashboard() {
 
         <div className="dashboard-content">
 
-          {activePage === "Overview" && roleKey !== "receptionist" ? (
+          {activePage === "Overview" &&
+          roleKey !== "receptionist" ? (
+
             <>
 
               <motion.section
@@ -502,7 +563,12 @@ export default function Dashboard() {
                 >
                   <div className="welcome-art-orbit orbit-one" />
                   <div className="welcome-art-orbit orbit-two" />
-                  <Hotel size={65} strokeWidth={1.25} />
+
+                  <Hotel
+                    size={65}
+                    strokeWidth={1.25}
+                  />
+
                   <span>H</span>
                 </motion.div>
 
@@ -532,7 +598,10 @@ export default function Dashboard() {
                 <div className="dashboard-error">
                   <AlertTriangle size={17} />
                   <span>{error}</span>
-                  <button onClick={refreshWorkspace}>Retry</button>
+
+                  <button onClick={refreshWorkspace}>
+                    Retry
+                  </button>
                 </div>
               )}
 
@@ -540,7 +609,9 @@ export default function Dashboard() {
                 <div>
                   <span>YOUR BUSINESS AT A GLANCE</span>
                   <h3>Hotel Overview</h3>
-                  <p>A snapshot of your hotel operations.</p>
+                  <p>
+                    A snapshot of your hotel operations.
+                  </p>
                 </div>
               </section>
 
@@ -564,18 +635,22 @@ export default function Dashboard() {
                   </div>
 
                   <div className="dashboard-empty-state">
+
                     <div className="empty-state-icon">
                       <CalendarDays size={27} />
                     </div>
 
-                    <h4>Your activity feed is getting ready</h4>
+                    <h4>
+                      Your activity feed is getting ready
+                    </h4>
 
                     <p>
-                      Guest check-ins, bookings and payment updates
-                      will appear here when connected to the activity feed.
+                      Guest check-ins, bookings and payment
+                      updates will appear here when connected
+                      to the activity feed.
                     </p>
-                  </div>
 
+                  </div>
                 </div>
 
                 <div className="dashboard-panel dashboard-quick-panel">
@@ -584,7 +659,9 @@ export default function Dashboard() {
                     <div>
                       <span>SHORTCUTS</span>
                       <h3>Quick Actions</h3>
-                      <p>Get to important tasks faster.</p>
+                      <p>
+                        Get to important tasks faster.
+                      </p>
                     </div>
 
                     <div className="panel-heading-icon">
@@ -622,7 +699,9 @@ export default function Dashboard() {
                       page: "Staff Management"
                     }
                   ]
-                    .filter(item => allowedPages.has(item.page))
+                    .filter(item =>
+                      allowedPages.has(item.page)
+                    )
                     .map(item => {
                       const Icon = item.icon;
 
@@ -632,7 +711,9 @@ export default function Dashboard() {
                           key={item.title}
                           onClick={() => openPage(item.page)}
                         >
-                          <span className={`quick-action-icon ${item.color}`}>
+                          <span
+                            className={`quick-action-icon ${item.color}`}
+                          >
                             <Icon size={18} />
                           </span>
 
@@ -647,10 +728,10 @@ export default function Dashboard() {
                     })}
 
                 </div>
-
               </section>
 
             </>
+
           ) : Page ? (
 
             <motion.div
