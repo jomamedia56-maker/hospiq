@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "mobile:sync": "npm run build && npx cap sync",
     "mobile:android": "npx cap open android",
-    "mobile:ios": "npx cap open ios"
+    "mobile:ios": "npx cap open ios",
+    "mobile:assets": "npx capacitor-assets generate --android"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.90.0",
