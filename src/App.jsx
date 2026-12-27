@@ -29,7 +29,9 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import InstallApp from "./components/InstallApp";
 
 import { apiRequest } from "./lib/api";
-import { PUBLIC_API_BASE_URL } from "./lib/runtime";
+import { PUBLIC_API_BASE_URL, isNativeRuntime } from "./lib/runtime";
+import { App as CapacitorApp } from "@capacitor/app";
+import { supabase } from "./lib/supabase";
 
 import "./App.css";
 
@@ -800,13 +802,98 @@ function SuperAdminRoute({ children }) {
   return children;
 }
 
+/* NATIVE MOBILE SESSION SECURITY
+
+   Mobile sessions are cleared whenever the app moves to the background.
+   Any session restored by Supabase at app startup is also cleared, so every
+   fresh app launch requires the user to authenticate again.
+   Website/PWA authentication behaviour is not changed.
+*/
+function NativeSessionSecurity({ children }) {
+  const { user, loading } = useAuth();
+  const [ready, setReady] = useState(!isNativeRuntime);
+
+  useEffect(() => {
+    if (!isNativeRuntime) {
+      setReady(true);
+      return;
+    }
+
+    let cancelled = false;
+
+    async function requireFreshLogin() {
+      if (loading) return;
+
+      try {
+        if (user && supabase) {
+          await supabase.auth.signOut({ scope: "local" });
+        }
+      } catch (error) {
+        console.warn("HOSPIQ could not clear the previous mobile session:", error);
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    }
+
+    requireFreshLogin();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, user]);
+
+  useEffect(() => {
+    if (!isNativeRuntime) return;
+
+    let listenerHandle;
+
+    CapacitorApp.addListener("appStateChange", async ({ isActive }) => {
+      if (!isActive && supabase) {
+        try {
+          await supabase.auth.signOut({ scope: "local" });
+        } catch (error) {
+          console.warn("HOSPIQ mobile session lock failed:", error);
+        }
+      }
+    }).then(handle => {
+      listenerHandle = handle;
+    }).catch(error => {
+      console.warn("HOSPIQ could not register mobile security listener:", error);
+    });
+
+    return () => {
+      listenerHandle?.remove();
+    };
+  }, []);
+
+  if (!ready) {
+    return (
+      <div className="auth-loading-screen">
+        <div className="auth-loading-content">
+          <div className="auth-loading-spinner" />
+          <p>SECURING YOUR HOSPIQ SESSION...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return children;
+}
+
 /* HOTEL WORKSPACE ROUTES */
 
 function HotelApplicationRoutes() {
   return (
     <Routes>
 
-      <Route path="/" element={<Home />} />
+      <Route
+        path="/"
+        element={
+          isNativeRuntime
+            ? <Navigate to="/login" replace />
+            : <Home />
+        }
+      />
 
       <Route
         path="/register"
@@ -839,7 +926,12 @@ function HotelApplicationRoutes() {
 
       <Route
         path="*"
-        element={<Navigate to="/" replace />}
+        element={
+          <Navigate
+            to={isNativeRuntime ? "/login" : "/"}
+            replace
+          />
+        }
       />
 
     </Routes>
@@ -893,7 +985,9 @@ function ApplicationRoutes() {
 export default function App() {
   return (
     <AuthProvider>
-      <ApplicationRoutes />
+      <NativeSessionSecurity>
+        <ApplicationRoutes />
+      </NativeSessionSecurity>
     </AuthProvider>
   );
 }
