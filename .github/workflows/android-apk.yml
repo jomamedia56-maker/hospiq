@@ -42,26 +42,38 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Verify required Supabase configuration
+      - name: Diagnose Supabase secrets
         env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
-          if [ -z "$VITE_SUPABASE_URL" ]; then
-            echo "::error::VITE_SUPABASE_URL secret is missing."
-            exit 1
+          echo "Checking Supabase configuration..."
+
+          if [ -n "$SUPABASE_URL" ]; then
+            echo "Supabase URL: AVAILABLE"
+          else
+            echo "::error::Supabase URL is EMPTY"
           fi
 
-          if [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
-            echo "::error::VITE_SUPABASE_ANON_KEY secret is missing."
-            exit 1
+          if [ -n "$SUPABASE_KEY" ]; then
+            echo "Supabase key: AVAILABLE"
+          else
+            echo "::error::Supabase key is EMPTY"
           fi
 
-          echo "Supabase configuration is available."
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
+            exit 1
+          fi
 
       - name: Prepare HOSPIQ branding assets
         run: |
           mkdir -p assets
+
+          if [ ! -f public/icons/hospiq-512.png ]; then
+            echo "::error::public/icons/hospiq-512.png was not found."
+            exit 1
+          fi
+
           cp public/icons/hospiq-512.png assets/icon-only.png
           cp public/icons/hospiq-512.png assets/splash.png
 
