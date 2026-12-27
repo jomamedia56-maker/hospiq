@@ -1,3 +1,4 @@
+
 {
   "name": "hospiq",
   "private": true,
@@ -29,6 +30,7 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^5.1.1",
     "vite": "^7.2.2",
-    "@capacitor/cli": "^7.4.3"
+    "@capacitor/cli": "^7.4.3",
+    "typescript": "^5.8.3"
   }
 }
