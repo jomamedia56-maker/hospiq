@@ -9,6 +9,7 @@ on:
     paths:
       - "src/**"
       - "public/**"
+      - "assets/**"
       - "index.html"
       - "package.json"
       - "capacitor.config.ts"
@@ -37,12 +38,6 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Check project files
-        run: |
-          test -f package.json
-          test -f capacitor.config.ts
-          echo "HOSPIQ project files found."
-
       - name: Install dependencies
         run: npm install
 
@@ -55,6 +50,9 @@ jobs:
 
       - name: Add Android platform
         run: npx cap add android
+
+      - name: Generate branded Android launcher and splash assets
+        run: npx capacitor-assets generate --android
 
       - name: Sync Capacitor Android project
         run: npx cap sync android
